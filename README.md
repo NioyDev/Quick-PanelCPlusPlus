@@ -30,5 +30,17 @@ Para compilar y probar rápidamente en la terminal:
    ./main
    ```
 
-### En Windows
-Funciona nativamente. La forma más cómoda y sin configurar nada es abrir el archivo `Quick-PanelPlusPlus.pro` directamente usando el programa **Qt Creator** y presionar el botón de "Play" (Run).
+### En Windows (Qt 6.8.3, MSVC)
+
+Configure y compile con el preset de Visual Studio 2026:
+
+```powershell
+cmake --preset windows-vs2026-debug
+cmake --build --preset windows-vs2026-debug
+```
+
+La UI inicia `battery_service.exe` desde su misma carpeta de salida y se conecta
+por `QLocalSocket`; no requiere package identity ni empaquetado. Para mantener
+el backend de batería dentro del proceso durante la transición, configure con
+`-DUSE_MICROSERVICES=OFF`. El calendario visual continúa usando
+`QCalendarWidget` en la UI.

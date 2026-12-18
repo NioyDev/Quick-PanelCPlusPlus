@@ -49,6 +49,11 @@ MainWindow::MainWindow(std::shared_ptr<ISystemControl> systemControl, std::share
         }
         });
 
+    if (m_systemBattery) {
+        connect(m_systemBattery.get(), &ISystemBattery::batteryInfoChanged,
+            this, &MainWindow::updateBatteryStatus);
+    }
+
     // Timer de actualización de la batería
     m_batteryTimer = new QTimer(this);
     connect(m_batteryTimer, &QTimer::timeout, this, &MainWindow::updateBatteryStatus);

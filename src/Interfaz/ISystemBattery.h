@@ -1,31 +1,24 @@
 #pragma once
 
-#include <QList>
-#include <optional>
+#include "BatteryTypes.h"
+#include "ServiceTypes.h"
 
-enum class BatteryState { Unknown, Charging, Discharging, Full, NotCharging };
-enum class PowerProfile { PowerSaver, Balanced, Performance };
+#include <QObject>
 
-struct BatteryInfo {
-    bool present = false;
-    int capacityPercent = 0;
-    BatteryState state = BatteryState::Unknown;
-    std::optional<double> healthPercent;
-    std::optional<double> powerWatts;
-    std::optional<double> temperatureCelsius;
-    std::optional<int> remainingMinutes;
-};
+class ISystemBattery : public QObject {
+    Q_OBJECT
 
-// Contrato que implementan ControlBatteryLinux y ControlBatteryWindows.
-// No hereda de QObject porque no emite señales; si luego se quiere
-// reaccionar a eventos del sistema, basta con heredar de QObject aquí.
-class ISystemBattery {
 public:
-    explicit ISystemBattery() {};
-    virtual ~ISystemBattery() = default;
+    explicit ISystemBattery(QObject* parent = nullptr) : QObject(parent) {}
+    ~ISystemBattery() override = default;
 
     virtual BatteryInfo readBattery() = 0;
     virtual QList<PowerProfile> availableProfiles() = 0;
     virtual std::optional<PowerProfile> currentProfile() = 0;
     virtual bool setProfile(PowerProfile profile) = 0;
+
+signals:
+    void batteryInfoChanged(const BatteryInfo& info);
+    void availabilityChanged(bool available, const QString& reason);
+    void serviceStateChanged(ServiceState state, const QString& reason);
 };

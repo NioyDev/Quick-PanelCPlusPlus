@@ -22,6 +22,11 @@ QuickBatteryWindow::QuickBatteryWindow(std::shared_ptr<ISystemBattery> battery, 
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
 
+    if (m_battery) {
+        connect(m_battery.get(), &ISystemBattery::batteryInfoChanged, this,
+            [this](const BatteryInfo& info) { applyBattery(info); });
+    }
+
     // Conectar botones de perfiles de rendimiento
     connect(m_ui->buttonPowerSaver, &QPushButton::clicked, this, &QuickBatteryWindow::onPowerSaverClicked);
     connect(m_ui->buttonBalanced, &QPushButton::clicked, this, &QuickBatteryWindow::onBalancedClicked);

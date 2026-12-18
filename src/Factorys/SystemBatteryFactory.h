@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Interfaz/ISystemBattery.h"
+#ifdef _WIN32
+#include "../../services/battery_service/platform/windows/WinSystemBattery.h"
+#else
 #include "UtilsWidgets/SystemBattery/LinuxSystemBattery.h"
-#include "UtilsWidgets/SystemBattery/WinSystembattery.h"
+#endif
 
 #include <memory>
 

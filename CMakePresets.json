@@ -1,26 +1,63 @@
 {
-  "version": 3,
+  "version": 6,
   "configurePresets": [
     {
-      "name": "windows-x64-qt",
-      "displayName": "Windows x64 (Qt 6.8)",
-      "description": "Configuración de CMake para Windows con MSVC y Qt",
-      "generator": "Ninja",
+      "name": "windows-vs2026-debug",
+      "displayName": "Windows / Visual Studio 2026 / Debug",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
       "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_PREFIX_PATH": "C:/Qt/6.8.3/msvc2022_64"
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.8.3/msvc2022_64",
+        "USE_MICROSERVICES": "ON"
       }
     },
     {
-      "name": "linux-x64-qt",
-      "displayName": "Linux x64 (Qt 6)",
-      "description": "Configuración para Linux en VS Code",
+      "name": "windows-vs2026-release",
+      "displayName": "Windows / Visual Studio 2026 / Release",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.8.3/msvc2022_64",
+        "USE_MICROSERVICES": "ON"
+      }
+    },
+    {
+      "name": "linux-x64-qt-template",
+      "displayName": "Linux x64 (template only; not validated)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
+        "USE_MICROSERVICES": "ON"
       }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-vs2026-debug",
+      "configurePreset": "windows-vs2026-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-vs2026-release",
+      "configurePreset": "windows-vs2026-release",
+      "configuration": "Release"
     }
   ]
 }
