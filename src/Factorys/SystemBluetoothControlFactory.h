@@ -1,21 +1,13 @@
 #pragma once
 
+#include "BluetoothBackendFactory.h"
 #include "Interfaz/ISystemBluetoothControl.h"
-#include <memory>
 
-#ifdef _WIN32
-#include "UtilsWidgets/SystemBluetooth/WinSystemBluetoothControl.h"
-#else
-#include "UtilsWidgets/SystemBluetooth/LinuxSystemBluetoothControl.h"
-#endif
+#include <memory>
 
 class SystemBluetoothControlFactory {
 public:
     static std::shared_ptr<ISystemBluetoothControl> create() {
-#ifdef _WIN32
-        return std::make_shared<WinSystemBluetoothControl>();
-#else
-        return std::make_shared<LinuxSystemBluetoothControl>();
-#endif
+        return std::shared_ptr<ISystemBluetoothControl>(createBluetoothBackend());
     }
 };

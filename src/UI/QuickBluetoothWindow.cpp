@@ -139,26 +139,31 @@ void QuickBluetoothWindow::refreshAsync(bool force) {
         return;
     }
     m_refreshInFlight = true;
+    const quint64 generation = m_refreshGeneration;
 
     QPointer<QuickBluetoothWindow> self(this);
     auto control = m_control;
 
-    QThreadPool::globalInstance()->start(QRunnable::create([self, control, force]() {
+    QThreadPool::globalInstance()->start(QRunnable::create([self, control, force, generation]() {
         Snapshot snapshot;
         snapshot.powered = control->isPowered();
         snapshot.devices = control->knownDevices();
 
         if (!self)
             return;
-        QMetaObject::invokeMethod(self.data(), [self, snapshot, force]() {
+        QMetaObject::invokeMethod(self.data(), [self, snapshot, force, generation]() {
             if (self)
-                self->onSnapshotReady(snapshot, force);
+                self->onSnapshotReady(snapshot, force, generation);
             }, Qt::QueuedConnection);
         }));
 }
 
-void QuickBluetoothWindow::onSnapshotReady(const Snapshot& snapshot, bool force) {
+void QuickBluetoothWindow::onSnapshotReady(const Snapshot& snapshot, bool force, quint64 generation) {
     m_refreshInFlight = false;
+    if (generation != m_refreshGeneration) {
+        refreshAsync(true);
+        return;
+    }
 
     // Solo reconstruimos la UI si algo cambió (evita parpadeos con el sondeo)
     if (force || !m_hasSnapshot ||
@@ -166,7 +171,7 @@ void QuickBluetoothWindow::onSnapshotReady(const Snapshot& snapshot, bool force)
             m_lastSnapshot.powered, m_lastSnapshot.devices)) {
         m_lastSnapshot = snapshot;
         m_hasSnapshot = true;
-        applySnapshot(snapshot);
+        applySnapshot(snapshot, !m_powerChangePending);
     }
 
     if (m_refreshQueued) {
@@ -177,10 +182,12 @@ void QuickBluetoothWindow::onSnapshotReady(const Snapshot& snapshot, bool force)
     }
 }
 
-void QuickBluetoothWindow::applySnapshot(const Snapshot& snapshot) {
-    m_ignorePowerSignal = true;
-    ui->powerSwitch->setChecked(snapshot.powered);
-    m_ignorePowerSignal = false;
+void QuickBluetoothWindow::applySnapshot(const Snapshot& snapshot, bool updatePowerSwitch) {
+    if (updatePowerSwitch) {
+        m_ignorePowerSignal = true;
+        ui->powerSwitch->setChecked(snapshot.powered);
+        m_ignorePowerSignal = false;
+    }
 
     clearDeviceList();
     for (const BluetoothDeviceInfo& device : snapshot.devices)
@@ -273,27 +280,52 @@ void QuickBluetoothWindow::onDeviceActionFinished(const QString& mac, bool conne
 }
 
 void QuickBluetoothWindow::onPowerToggled(bool enabled) {
-    if (m_ignorePowerSignal)
+    if (m_ignorePowerSignal || m_powerChangePending)
         return;
 
-    m_powerChangePending = true;   // evita que el sondeo revierta el switch con un estado viejo
+    m_powerChangePending = true;
+    m_requestedPowerState = enabled;
+    ++m_refreshGeneration;
+    ui->powerSwitch->setEnabled(false);
 
     QPointer<QuickBluetoothWindow> self(this);
     auto control = m_control;
 
     QThreadPool::globalInstance()->start(QRunnable::create([self, control, enabled]() {
-        control->setPowered(enabled);
-        QThread::msleep(300);   // pequeño margen para que el SO refleje el estado
-
-        if (!self)
-            return;
-        QMetaObject::invokeMethod(self.data(), [self]() {
-            if (!self)
-                return;
-            self->m_powerChangePending = false;
-            self->refreshAsync(true);
+        const bool accepted = control->setPoweredAsync(enabled,
+            [self, enabled](bool success, bool actual) {
+                if (!self)
+                    return;
+                QMetaObject::invokeMethod(self.data(), [self, success, enabled, actual]() {
+                    if (self)
+                        self->finishPowerChange(success, enabled, actual);
+                }, Qt::QueuedConnection);
+            });
+        if (!accepted && self) {
+            const bool actual = control->isPowered();
+            QMetaObject::invokeMethod(self.data(), [self, enabled, actual]() {
+                if (self)
+                    self->finishPowerChange(false, enabled, actual);
             }, Qt::QueuedConnection);
-        }));
+        }
+    }));
+}
+
+void QuickBluetoothWindow::finishPowerChange(bool success, bool requested, bool actual) {
+    if (!m_powerChangePending || requested != m_requestedPowerState)
+        return;
+
+    m_powerChangePending = false;
+    ui->powerSwitch->setEnabled(true);
+    m_lastSnapshot.powered = actual;
+    m_hasSnapshot = true;
+    m_ignorePowerSignal = true;
+    ui->powerSwitch->setChecked(actual);
+    m_ignorePowerSignal = false;
+
+    ui->powerSwitch->setToolTip(!success || actual != requested
+        ? tr("No se pudo cambiar el estado de Bluetooth") : QString());
+    refreshAsync(true);
 }
 
 void QuickBluetoothWindow::onSettingsClicked() {
@@ -305,6 +337,7 @@ void QuickBluetoothWindow::onRestartAdapterClicked() {
     m_restartButton->setEnabled(false);
     m_restartButton->setText(tr("Reiniciando..."));
     m_powerChangePending = true;     // pausa el sondeo mientras el adaptador no está
+    ui->powerSwitch->setEnabled(false);
 
     QPointer<QuickBluetoothWindow> self(this);
     auto control = m_control;
@@ -321,6 +354,7 @@ void QuickBluetoothWindow::onRestartAdapterClicked() {
             self->m_powerChangePending = false;
             self->m_restartButton->setEnabled(true);
             self->m_restartButton->setText(self->tr("Reiniciar adaptador Bluetooth"));
+            self->ui->powerSwitch->setEnabled(true);
             self->refreshAsync(true);
             }, Qt::QueuedConnection);
         }));

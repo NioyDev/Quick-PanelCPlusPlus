@@ -39,12 +39,14 @@ cmake --preset windows-vs2026-debug
 cmake --build --preset windows-vs2026-debug
 ```
 
-La UI inicia `battery_service.exe` y `display_brightness_service.exe` desde su
-misma carpeta de salida y se conecta a ambos por `QLocalSocket`; no requieren
-package identity ni empaquetado. En Windows, batería y brillo usan backends
-nativos dentro de sus servicios. En Linux, batería usa UPower y
-power-profiles-daemon mediante QtDBus; brillo usa `/sys/class/backlight` y
-requiere que el usuario tenga permiso de escritura en el dispositivo.
+La UI inicia `battery_service.exe`, `bluetooth_service.exe` y
+`display_brightness_service.exe` desde su misma carpeta de salida y se conecta
+a ellos por `QLocalSocket`; Bluetooth y batería no requieren package identity
+ni empaquetado. Cada servicio conserva la misma interfaz IPC en ambas
+plataformas. En Windows, Bluetooth usa el backend existente de WinRT/Win32,
+batería usa Win32 y brillo usa WMI/DDC. En Linux, Bluetooth usa BlueZ a través
+de `bluetoothctl`, batería usa UPower y power-profiles-daemon mediante QtDBus,
+y brillo usa `/sys/class/backlight` (que requiere permiso de escritura).
 
 El código original en proceso se conserva para la transición; configure con
 `-DUSE_MICROSERVICES=OFF` para usar esos backends monolíticos. El calendario

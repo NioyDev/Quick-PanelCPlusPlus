@@ -1,5 +1,6 @@
 add_library(ipc_common STATIC
 	BatteryTypes.h
+	BluetoothTypes.h
 	DisplayBrightnessTypes.h
 	ServiceTypes.h
 	BatteryJson.h

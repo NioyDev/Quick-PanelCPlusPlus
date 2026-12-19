@@ -35,6 +35,7 @@ protected:
 
 private slots:
     void onPowerToggled(bool enabled);
+    void finishPowerChange(bool success, bool requested, bool actual);
     void onSettingsClicked();
     void onRestartAdapterClicked();
 
@@ -46,9 +47,9 @@ private:
 
     enum class ActionResult { Success, Failed };   
 
-    void refreshAsync(bool force = false);                           
-    void onSnapshotReady(const Snapshot& snapshot, bool force);      
-    void applySnapshot(const Snapshot& snapshot);
+    void refreshAsync(bool force = false);
+    void onSnapshotReady(const Snapshot& snapshot, bool force, quint64 generation);
+    void applySnapshot(const Snapshot& snapshot, bool updatePowerSwitch);
     void clearDeviceList();
     void addDeviceRow(const BluetoothDeviceInfo& device);
     void runDeviceAction(QPushButton* button, const QString& mac, bool connect);
@@ -68,5 +69,7 @@ private:
     bool m_refreshInFlight = false;            
     bool m_refreshQueued = false;              
     bool m_queuedForce = false;                
-    bool m_powerChangePending = false;         
+    bool m_powerChangePending = false;
+    bool m_requestedPowerState = false;
+    quint64 m_refreshGeneration = 0;
 };

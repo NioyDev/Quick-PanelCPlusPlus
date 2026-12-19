@@ -11,8 +11,10 @@ Q_LOGGING_CATEGORY(serviceManagerLog, "quickpanel.ui.services")
 ServiceManager::ServiceManager(QObject* parent)
 	: QObject(parent)
 	, m_batteryProxy(std::make_shared<BatteryServiceProxy>())
+	, m_bluetoothProxy(std::make_shared<BluetoothServiceProxy>())
 	, m_displayBrightnessProxy(std::make_shared<DisplayBrightnessServiceProxy>())
 	, m_pipeName(QStringLiteral("quickpanel_battery"))
+	, m_bluetoothPipeName(QStringLiteral("quickpanel_bluetooth"))
 	, m_displayBrightnessPipeName(QStringLiteral("quickpanel_display_brightness"))
 {
 	m_batteryProcess.setProgram(batteryServicePath());
@@ -79,6 +81,72 @@ ServiceManager::ServiceManager(QObject* parent)
 		if (!m_batteryProxy->isConnected() && !m_stopping) {
 			m_batteryProcess.kill();
 			scheduleRestart(QStringLiteral("Battery service did not become ready within 5 seconds"));
+		}
+	});
+
+	m_bluetoothProcess.setProgram(bluetoothServicePath());
+	m_bluetoothProcess.setArguments({QStringLiteral("--pipe"), m_bluetoothPipeName});
+	connect(&m_bluetoothProcess, &QProcess::started,
+		this, [this] { m_bluetoothConnectAttempts = 0; connectBluetoothClient(); });
+	connect(&m_bluetoothProcess, &QProcess::finished,
+		this, &ServiceManager::handleBluetoothProcessFinished);
+	connect(&m_bluetoothProcess, &QProcess::errorOccurred, this,
+		[this](QProcess::ProcessError error) {
+			if (!m_stopping && error == QProcess::FailedToStart)
+				scheduleBluetoothRestart(m_bluetoothProcess.errorString());
+		});
+	connect(m_bluetoothProxy.get(), &BluetoothServiceProxy::ready, this, [this] {
+		m_bluetoothConnectTimeout.stop();
+		m_bluetoothRetryTimer.stop();
+		m_bluetoothRestartScheduled = false;
+		m_bluetoothStabilityTimer.start(30000);
+		setBluetoothState(ServiceState::Connected);
+	});
+	connect(m_bluetoothProxy.get(), &BluetoothServiceProxy::connectionError,
+		this, [this](const QString& reason) {
+			if (!m_stopping && m_bluetoothProcess.state() == QProcess::Running) {
+				m_bluetoothProxy->disconnectFromServer();
+				m_bluetoothRetryTimer.start(100);
+			}
+			qCWarning(serviceManagerLog) << "Bluetooth IPC connection issue:" << reason;
+		});
+	connect(m_bluetoothProxy.get(), &BluetoothServiceProxy::operationError, this,
+		[](const QString& code, const QString& message) {
+			qCWarning(serviceManagerLog) << "Bluetooth operation failed:" << code << message;
+		});
+	connect(m_bluetoothProxy.get(), &BluetoothServiceProxy::availabilityChanged,
+		this, [this](bool available, const QString& reason) {
+			setBluetoothState(available ? ServiceState::Connected : ServiceState::Unavailable, reason);
+		});
+	connect(m_bluetoothProxy.get(), &BluetoothServiceProxy::disconnected, this, [this] {
+			if (m_stopping || !m_started || m_bluetoothProcess.state() != QProcess::Running)
+				return;
+			scheduleBluetoothRestart(QStringLiteral("Bluetooth service IPC connection was lost"));
+	});
+
+	m_bluetoothRetryTimer.setSingleShot(true);
+	connect(&m_bluetoothRetryTimer, &QTimer::timeout, this, [this] {
+		if (!m_started || m_stopping || m_bluetoothRestartAttempts > 3)
+			return;
+		if (m_bluetoothRestartScheduled && m_bluetoothProcess.state() != QProcess::NotRunning) {
+			m_bluetoothRetryTimer.start(100);
+			return;
+		}
+		if (m_bluetoothProcess.state() == QProcess::NotRunning)
+			startBluetoothService();
+		else
+			connectBluetoothClient();
+	});
+	m_bluetoothConnectTimeout.setSingleShot(true);
+	m_bluetoothConnectTimeout.setInterval(5000);
+	m_bluetoothStabilityTimer.setSingleShot(true);
+	connect(&m_bluetoothStabilityTimer, &QTimer::timeout, this, [this] {
+		m_bluetoothRestartAttempts = 0;
+	});
+	connect(&m_bluetoothConnectTimeout, &QTimer::timeout, this, [this] {
+		if (!m_bluetoothProxy->isConnected() && !m_stopping) {
+			m_bluetoothProcess.kill();
+			scheduleBluetoothRestart(QStringLiteral("Bluetooth service did not become ready within 5 seconds"));
 		}
 	});
 
@@ -156,6 +224,11 @@ std::shared_ptr<BatteryServiceProxy> ServiceManager::battery() const
 	return m_batteryProxy;
 }
 
+std::shared_ptr<BluetoothServiceProxy> ServiceManager::bluetooth() const
+{
+	return m_bluetoothProxy;
+}
+
 std::shared_ptr<DisplayBrightnessServiceProxy> ServiceManager::displayBrightness() const
 {
 	return m_displayBrightnessProxy;
@@ -167,6 +240,7 @@ void ServiceManager::start()
 		return;
 	m_started = true;
 	startBatteryService();
+	startBluetoothService();
 	startDisplayBrightnessService();
 }
 
@@ -178,28 +252,37 @@ void ServiceManager::shutdown()
 	m_retryTimer.stop();
 	m_connectTimeout.stop();
 	m_stabilityTimer.stop();
+	m_bluetoothRetryTimer.stop();
+	m_bluetoothConnectTimeout.stop();
+	m_bluetoothStabilityTimer.stop();
 	m_displayBrightnessRetryTimer.stop();
 	m_displayBrightnessConnectTimeout.stop();
 	m_displayBrightnessStabilityTimer.stop();
 	if (m_batteryProcess.state() == QProcess::NotRunning
+		&& m_bluetoothProcess.state() == QProcess::NotRunning
 		&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
 		return;
 
 	m_batteryProxy->sendShutdown();
+	m_bluetoothProxy->sendShutdown();
 	m_displayBrightnessProxy->sendShutdown();
 	QEventLoop shutdownLoop;
 	QTimer timeout;
 	timeout.setSingleShot(true);
 	auto quitWhenServicesStopped = [this, &shutdownLoop] {
 		if (m_batteryProcess.state() == QProcess::NotRunning
+			&& m_bluetoothProcess.state() == QProcess::NotRunning
 			&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
 			shutdownLoop.quit();
 	};
 	connect(&m_batteryProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
+	connect(&m_bluetoothProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_displayBrightnessProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&timeout, &QTimer::timeout, &shutdownLoop, [this, &shutdownLoop] {
 		if (m_batteryProcess.state() != QProcess::NotRunning)
 			m_batteryProcess.kill();
+		if (m_bluetoothProcess.state() != QProcess::NotRunning)
+			m_bluetoothProcess.kill();
 		if (m_displayBrightnessProcess.state() != QProcess::NotRunning)
 			m_displayBrightnessProcess.kill();
 		shutdownLoop.quit();
@@ -262,6 +345,66 @@ void ServiceManager::handleProcessFinished(int exitCode, QProcess::ExitStatus ex
 		return;
 	}
 	scheduleRestart(QStringLiteral("Battery service exited unexpectedly (code %1, status %2)")
+		.arg(exitCode).arg(static_cast<int>(exitStatus)));
+}
+
+void ServiceManager::startBluetoothService()
+{
+	if (m_stopping || !m_started || m_bluetoothProcess.state() != QProcess::NotRunning)
+		return;
+	m_bluetoothRestartScheduled = false;
+	m_bluetoothProxy->disconnectFromServer();
+	setBluetoothState(m_bluetoothRestartAttempts == 0
+		? ServiceState::Starting : ServiceState::Reconnecting);
+	m_bluetoothProcess.start();
+}
+
+void ServiceManager::connectBluetoothClient()
+{
+	if (m_stopping || m_bluetoothProxy->isConnected())
+		return;
+	if (m_bluetoothConnectAttempts == 0)
+		m_bluetoothConnectTimeout.start();
+	++m_bluetoothConnectAttempts;
+	m_bluetoothProxy->connectToServer(m_bluetoothPipeName);
+	const int delay = qMin(100 * (1 << qMin(m_bluetoothConnectAttempts - 1, 4)), 1000);
+	m_bluetoothRetryTimer.start(delay);
+}
+
+void ServiceManager::scheduleBluetoothRestart(const QString& reason)
+{
+	if (m_stopping || !m_started || m_bluetoothRestartScheduled)
+		return;
+	m_bluetoothRestartScheduled = true;
+	m_bluetoothConnectTimeout.stop();
+	m_bluetoothProxy->disconnectFromServer();
+	if (m_bluetoothProcess.state() != QProcess::NotRunning)
+		m_bluetoothProcess.kill();
+
+	++m_bluetoothRestartAttempts;
+	if (m_bluetoothRestartAttempts > 3) {
+		m_bluetoothRestartScheduled = false;
+		setBluetoothState(ServiceState::Failed, reason);
+		qCCritical(serviceManagerLog) << "Bluetooth service restart limit reached:" << reason;
+		return;
+	}
+
+	setBluetoothState(ServiceState::Reconnecting, reason);
+	const int delay = qMin(100 * (1 << (m_bluetoothRestartAttempts - 1)), 5000);
+	m_bluetoothRetryTimer.start(delay);
+}
+
+void ServiceManager::handleBluetoothProcessFinished(int exitCode,
+	QProcess::ExitStatus exitStatus)
+{
+	if (m_stopping || m_bluetoothRestartAttempts > 3)
+		return;
+	if (m_bluetoothRestartScheduled) {
+		m_bluetoothRetryTimer.start(qMax(m_bluetoothRetryTimer.remainingTime(), 0));
+		return;
+	}
+	scheduleBluetoothRestart(
+		QStringLiteral("Bluetooth service exited unexpectedly (code %1, status %2)")
 		.arg(exitCode).arg(static_cast<int>(exitStatus)));
 }
 
@@ -331,6 +474,12 @@ void ServiceManager::setState(ServiceState state, const QString& reason)
 	emit serviceStateChanged(state, reason);
 }
 
+void ServiceManager::setBluetoothState(ServiceState state, const QString& reason)
+{
+	m_bluetoothProxy->setServiceState(state, reason);
+	emit bluetoothStateChanged(state, reason);
+}
+
 void ServiceManager::setDisplayBrightnessState(ServiceState state, const QString& reason)
 {
 	m_displayBrightnessProxy->setServiceState(state, reason);
@@ -341,6 +490,12 @@ QString ServiceManager::batteryServicePath() const
 {
 	return QDir(QCoreApplication::applicationDirPath()).filePath(
 		QStringLiteral("battery_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
+}
+
+QString ServiceManager::bluetoothServicePath() const
+{
+	return QDir(QCoreApplication::applicationDirPath()).filePath(
+		QStringLiteral("bluetooth_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
 }
 
 QString ServiceManager::displayBrightnessServicePath() const

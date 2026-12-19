@@ -1,5 +1,9 @@
 #include "WinSystemBluetoothControl.h"
 
+#include "BluetoothBackendFactory.h"
+
+#include "BluetoothTypes.h"
+
 #include <winsock2.h>
 #include <windows.h>
 #include <bluetoothapis.h>
@@ -11,8 +15,7 @@
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
 
-#include <QDesktopServices>
-#include <QUrl>
+#include <QProcess>
 #include <QStringList>
 #include <optional>
 #include <shellapi.h>
@@ -174,6 +177,21 @@ namespace {
     bool disableAllServices(BLUETOOTH_DEVICE_INFO& info) { return applyServiceState(info, BLUETOOTH_SERVICE_DISABLE); }
 
 } // namespace
+
+BluetoothSnapshot WinSystemBluetoothControl::readSnapshot()
+{
+    BluetoothSnapshot snapshot;
+    const auto radio = findBluetoothRadio();
+    if (!radio) {
+        snapshot.reason = QStringLiteral("Bluetooth radio is unavailable or access was denied");
+        return snapshot;
+    }
+
+    snapshot.available = true;
+    snapshot.powered = radio->State() == winrt::Windows::Devices::Radios::RadioState::On;
+    snapshot.devices = knownDevices();
+    return snapshot;
+}
 
 bool WinSystemBluetoothControl::isPowered() {
     ensureWinRtApartment();
@@ -356,7 +374,8 @@ bool WinSystemBluetoothControl::disconnectDevice(const QString& mac) {
 }
 
 bool WinSystemBluetoothControl::openBluetoothSettings() {
-    return QDesktopServices::openUrl(QUrl("ms-settings:bluetooth"));
+    return QProcess::startDetached(QStringLiteral("explorer.exe"),
+        {QStringLiteral("ms-settings:bluetooth")});
 }
 
 bool WinSystemBluetoothControl::restartAdapter() {
@@ -394,4 +413,9 @@ bool WinSystemBluetoothControl::restartAdapter() {
     CloseHandle(sei.hProcess);
 
     return wait == WAIT_OBJECT_0 && exitCode == 0;
+}
+
+std::unique_ptr<IBluetoothBackend> createBluetoothBackend()
+{
+    return std::make_unique<WinSystemBluetoothControl>();
 }

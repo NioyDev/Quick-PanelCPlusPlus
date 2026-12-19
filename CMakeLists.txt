@@ -23,6 +23,7 @@ endif()
 if(USE_MICROSERVICES)
     add_subdirectory(common/ipc_common)
     add_subdirectory(services/battery_service)
+    add_subdirectory(services/bluetooth_service)
     add_subdirectory(services/display_brightness_service)
 endif()
 
@@ -64,8 +65,6 @@ if(WIN32)
     list(APPEND HEADERS src/UtilsWidgets/SystemControl/WinSystemControl.h)
     list(APPEND HEADERS src/UtilsWidgets/SystemKey/WinSystemKey.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemKey/WinSystemKey.cpp)
-    list(APPEND HEADERS src/UtilsWidgets/SystemBluetooth/WinSystemBluetoothControl.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemBluetooth/WinSystemBluetoothControl.cpp)
     list(APPEND HEADERS src/UtilsWidgets/SystemDateTime/WinSystemDateTimeSettingsLauncher.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemDateTime/WinSystemDateTimeSettingsLauncher.cpp)
     add_compile_definitions(
@@ -78,8 +77,6 @@ elseif(UNIX AND NOT APPLE)
     list(APPEND HEADERS src/UtilsWidgets/SystemControl/LinuxSystemControl.h)
     list(APPEND HEADERS src/UtilsWidgets/SystemKey/LinuxSystemKey.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemKey/LinuxSystemKey.cpp)
-    list(APPEND HEADERS src/UtilsWidgets/SystemBluetooth/LinuxSystemBluetoothControl.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemBluetooth/LinuxSystemBluetoothControl.cpp)
     list(APPEND HEADERS src/UtilsWidgets/SystemDateTime/LinuxSystemDateTimeSettingsLauncher.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemDateTime/LinuxSystemDateTimeSettingsLauncher.cpp)
 else()
@@ -93,19 +90,25 @@ list(APPEND HEADERS
 if(USE_MICROSERVICES)
     list(APPEND SOURCES
         ui/app_ui/BatteryServiceProxy.cpp
+        ui/app_ui/BluetoothServiceProxy.cpp
         ui/app_ui/DisplayBrightnessServiceProxy.cpp
         ui/app_ui/ServiceManager.cpp
     )
     list(APPEND HEADERS
         ui/app_ui/BatteryServiceProxy.h
         ui/app_ui/DisplayBrightnessServiceProxy.h
+        ui/app_ui/BluetoothServiceProxy.h
         ui/app_ui/ServiceManager.h
     )
 else()
     if(WIN32)
+        list(APPEND SOURCES services/bluetooth_service/platform/windows/WinSystemBluetoothControl.cpp)
+        list(APPEND HEADERS services/bluetooth_service/platform/windows/WinSystemBluetoothControl.h)
         list(APPEND SOURCES services/display_brightness_service/platform/windows/WinSystemDisplayBrightness.cpp)
         list(APPEND HEADERS services/display_brightness_service/platform/windows/WinSystemDisplayBrightness.h)
     else()
+        list(APPEND SOURCES services/bluetooth_service/platform/linux/LinuxSystemBluetoothControl.cpp)
+        list(APPEND HEADERS services/bluetooth_service/platform/linux/LinuxSystemBluetoothControl.h)
         list(APPEND SOURCES src/UtilsWidgets/SystemDisplayBrightness/LinuxSystemDisplayBrightness.cpp)
         list(APPEND HEADERS src/UtilsWidgets/SystemDisplayBrightness/LinuxSystemDisplayBrightness.h)
     endif()
@@ -139,6 +142,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ui
     common/ipc_common
     services/display_brightness_service
+    services/bluetooth_service
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets Qt6::Concurrent)
@@ -153,14 +157,14 @@ if(USE_MICROSERVICES)
         USE_MICROSERVICES
         APP_EXECUTABLE_SUFFIX=\"${CMAKE_EXECUTABLE_SUFFIX}\"
     )
-    add_dependencies(${PROJECT_NAME} battery_service display_brightness_service)
+    add_dependencies(${PROJECT_NAME} battery_service bluetooth_service display_brightness_service)
 endif()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 if(USE_MICROSERVICES)
-    set_target_properties(battery_service display_brightness_service PROPERTIES
+    set_target_properties(battery_service bluetooth_service display_brightness_service PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     )
 endif()
@@ -168,14 +172,13 @@ endif()
 if(WIN32)
     target_link_libraries(${PROJECT_NAME} PRIVATE
         WindowsApp
-        Bthprops
         Dxva2
         ole32
         oleaut32
         wbemuuid
     )
     if(NOT USE_MICROSERVICES)
-        target_link_libraries(${PROJECT_NAME} PRIVATE Setupapi)
+        target_link_libraries(${PROJECT_NAME} PRIVATE Bthprops Setupapi)
     endif()
 
     get_filename_component(QT_INSTALL_DIR "${Qt6_DIR}/../../.." ABSOLUTE)
