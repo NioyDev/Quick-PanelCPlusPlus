@@ -12,11 +12,18 @@ std::unique_ptr<IBatteryBackend> createPlatformBatteryBackend()
 
 BatteryBackendWin::BatteryBackendWin()
 	: m_backend(std::make_unique<WinSystemBattery>())
-{}
+{
+	m_threadPool.setMaxThreadCount(1);
+}
+
+BatteryBackendWin::~BatteryBackendWin()
+{
+	m_threadPool.waitForDone();
+}
 
 void BatteryBackendWin::readSnapshot(SnapshotCallback callback)
 {
-	QtConcurrent::run([this, callback = std::move(callback)]() mutable {
+	QtConcurrent::run(&m_threadPool, [this, callback = std::move(callback)]() mutable {
 		QMutexLocker lock(&m_mutex);
 		callback(readSnapshotSync());
 	});
@@ -24,7 +31,7 @@ void BatteryBackendWin::readSnapshot(SnapshotCallback callback)
 
 void BatteryBackendWin::setProfile(PowerProfile profile, OperationCallback callback)
 {
-	QtConcurrent::run([this, profile, callback = std::move(callback)]() mutable {
+	QtConcurrent::run(&m_threadPool, [this, profile, callback = std::move(callback)]() mutable {
 		QMutexLocker lock(&m_mutex);
 		BatteryOperationResult result;
 		result.success = m_backend->setProfile(profile);

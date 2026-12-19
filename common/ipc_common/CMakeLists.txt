@@ -1,5 +1,6 @@
 add_library(ipc_common STATIC
 	BatteryTypes.h
+	DisplayBrightnessTypes.h
 	ServiceTypes.h
 	BatteryJson.h
 	BatteryJson.cpp

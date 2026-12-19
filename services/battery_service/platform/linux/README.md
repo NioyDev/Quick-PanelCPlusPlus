@@ -1,8 +1,17 @@
-# Linux battery backend stub
+# Linux battery backend
 
-The Linux backend is intentionally unavailable in this Windows-only migration step.
+The battery service uses QtDBus against the system bus:
 
-Planned implementation: use UPower over QtDBus for battery state and properties,
-and the appropriate D-Bus power-profiles service for profile operations. This
-backend must preserve the normalized `BatterySnapshot` and error semantics used
-by the Windows service. No Linux build or runtime validation is part of this step.
+- UPower (`org.freedesktop.UPower`) provides the aggregate display battery
+  device and normalized battery state, percentage, health, power rate,
+  temperature, and remaining time.
+- power-profiles-daemon (`net.hadess.PowerProfiles`) provides the supported
+  profiles and the active profile; profile changes write its `ActiveProfile`
+  property.
+
+When QtDBus is not installed at configure time, this backend compiles with
+battery and profile capabilities reported unavailable. When UPower is missing
+or no system battery exists, the service reports the reason without restarting.
+
+This backend has not been built or runtime-tested on Linux in the current
+Windows-only validation environment.

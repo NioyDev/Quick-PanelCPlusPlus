@@ -11,7 +11,9 @@ Q_LOGGING_CATEGORY(serviceManagerLog, "quickpanel.ui.services")
 ServiceManager::ServiceManager(QObject* parent)
 	: QObject(parent)
 	, m_batteryProxy(std::make_shared<BatteryServiceProxy>())
+	, m_displayBrightnessProxy(std::make_shared<DisplayBrightnessServiceProxy>())
 	, m_pipeName(QStringLiteral("quickpanel_battery"))
+	, m_displayBrightnessPipeName(QStringLiteral("quickpanel_display_brightness"))
 {
 	m_batteryProcess.setProgram(batteryServicePath());
 	m_batteryProcess.setArguments({QStringLiteral("--pipe"), m_pipeName});
@@ -79,11 +81,84 @@ ServiceManager::ServiceManager(QObject* parent)
 			scheduleRestart(QStringLiteral("Battery service did not become ready within 5 seconds"));
 		}
 	});
+
+	m_displayBrightnessProcess.setProgram(displayBrightnessServicePath());
+	m_displayBrightnessProcess.setArguments({QStringLiteral("--pipe"), m_displayBrightnessPipeName});
+	connect(&m_displayBrightnessProcess, &QProcess::started,
+		this, [this] { m_displayBrightnessConnectAttempts = 0; connectDisplayBrightnessClient(); });
+	connect(&m_displayBrightnessProcess, &QProcess::finished,
+		this, &ServiceManager::handleDisplayBrightnessProcessFinished);
+	connect(&m_displayBrightnessProcess, &QProcess::errorOccurred, this,
+		[this](QProcess::ProcessError error) {
+			if (!m_stopping && error == QProcess::FailedToStart)
+				scheduleDisplayBrightnessRestart(m_displayBrightnessProcess.errorString());
+		});
+	connect(m_displayBrightnessProxy.get(), &DisplayBrightnessServiceProxy::ready, this, [this] {
+		m_displayBrightnessConnectTimeout.stop();
+		m_displayBrightnessRetryTimer.stop();
+		m_displayBrightnessRestartScheduled = false;
+		m_displayBrightnessStabilityTimer.start(30000);
+		setDisplayBrightnessState(ServiceState::Connected);
+	});
+	connect(m_displayBrightnessProxy.get(), &DisplayBrightnessServiceProxy::connectionError,
+		this, [this](const QString& reason) {
+			if (!m_stopping && m_displayBrightnessProcess.state() == QProcess::Running) {
+				m_displayBrightnessProxy->disconnectFromServer();
+				m_displayBrightnessRetryTimer.start(100);
+			}
+			qCWarning(serviceManagerLog) << "Display brightness IPC connection issue:" << reason;
+		});
+	connect(m_displayBrightnessProxy.get(), &DisplayBrightnessServiceProxy::operationError,
+		this, [](const QString& code, const QString& message) {
+			qCWarning(serviceManagerLog) << "Display brightness operation failed:" << code << message;
+		});
+	connect(m_displayBrightnessProxy.get(), &ISystemDisplayBrightness::availabilityChanged,
+		this, [this](bool available, const QString& reason) {
+			setDisplayBrightnessState(available ? ServiceState::Connected : ServiceState::Unavailable, reason);
+		});
+	connect(m_displayBrightnessProxy.get(), &DisplayBrightnessServiceProxy::disconnected, this, [this] {
+			if (m_stopping || !m_started || m_displayBrightnessProcess.state() != QProcess::Running)
+				return;
+			scheduleDisplayBrightnessRestart(QStringLiteral("Display brightness service IPC connection was lost"));
+		});
+
+	m_displayBrightnessRetryTimer.setSingleShot(true);
+	connect(&m_displayBrightnessRetryTimer, &QTimer::timeout, this, [this] {
+		if (!m_started || m_stopping || m_displayBrightnessRestartAttempts > 3)
+			return;
+		if (m_displayBrightnessRestartScheduled
+			&& m_displayBrightnessProcess.state() != QProcess::NotRunning) {
+			m_displayBrightnessRetryTimer.start(100);
+			return;
+		}
+		if (m_displayBrightnessProcess.state() == QProcess::NotRunning)
+			startDisplayBrightnessService();
+		else
+			connectDisplayBrightnessClient();
+	});
+	m_displayBrightnessConnectTimeout.setSingleShot(true);
+	m_displayBrightnessConnectTimeout.setInterval(5000);
+	m_displayBrightnessStabilityTimer.setSingleShot(true);
+	connect(&m_displayBrightnessStabilityTimer, &QTimer::timeout, this, [this] {
+		m_displayBrightnessRestartAttempts = 0;
+	});
+	connect(&m_displayBrightnessConnectTimeout, &QTimer::timeout, this, [this] {
+		if (!m_displayBrightnessProxy->isConnected() && !m_stopping) {
+			m_displayBrightnessProcess.kill();
+			scheduleDisplayBrightnessRestart(
+				QStringLiteral("Display brightness service did not become ready within 5 seconds"));
+		}
+	});
 }
 
 std::shared_ptr<BatteryServiceProxy> ServiceManager::battery() const
 {
 	return m_batteryProxy;
+}
+
+std::shared_ptr<DisplayBrightnessServiceProxy> ServiceManager::displayBrightness() const
+{
+	return m_displayBrightnessProxy;
 }
 
 void ServiceManager::start()
@@ -92,6 +167,7 @@ void ServiceManager::start()
 		return;
 	m_started = true;
 	startBatteryService();
+	startDisplayBrightnessService();
 }
 
 void ServiceManager::shutdown()
@@ -102,19 +178,30 @@ void ServiceManager::shutdown()
 	m_retryTimer.stop();
 	m_connectTimeout.stop();
 	m_stabilityTimer.stop();
-	if (m_batteryProcess.state() == QProcess::NotRunning)
+	m_displayBrightnessRetryTimer.stop();
+	m_displayBrightnessConnectTimeout.stop();
+	m_displayBrightnessStabilityTimer.stop();
+	if (m_batteryProcess.state() == QProcess::NotRunning
+		&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
 		return;
 
-	setState(ServiceState::Reconnecting, QStringLiteral("Shutting down battery service"));
 	m_batteryProxy->sendShutdown();
-
+	m_displayBrightnessProxy->sendShutdown();
 	QEventLoop shutdownLoop;
 	QTimer timeout;
 	timeout.setSingleShot(true);
-	connect(&m_batteryProcess, &QProcess::finished, &shutdownLoop, &QEventLoop::quit);
+	auto quitWhenServicesStopped = [this, &shutdownLoop] {
+		if (m_batteryProcess.state() == QProcess::NotRunning
+			&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
+			shutdownLoop.quit();
+	};
+	connect(&m_batteryProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
+	connect(&m_displayBrightnessProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&timeout, &QTimer::timeout, &shutdownLoop, [this, &shutdownLoop] {
 		if (m_batteryProcess.state() != QProcess::NotRunning)
 			m_batteryProcess.kill();
+		if (m_displayBrightnessProcess.state() != QProcess::NotRunning)
+			m_displayBrightnessProcess.kill();
 		shutdownLoop.quit();
 	});
 	timeout.start(3000);
@@ -168,7 +255,7 @@ void ServiceManager::scheduleRestart(const QString& reason)
 
 void ServiceManager::handleProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
-	if (m_stopping)
+	if (m_stopping || m_restartAttempts > 3)
 		return;
 	if (m_restartScheduled) {
 		m_retryTimer.start(qMax(m_retryTimer.remainingTime(), 0));
@@ -178,14 +265,86 @@ void ServiceManager::handleProcessFinished(int exitCode, QProcess::ExitStatus ex
 		.arg(exitCode).arg(static_cast<int>(exitStatus)));
 }
 
+void ServiceManager::startDisplayBrightnessService()
+{
+	if (m_stopping || !m_started || m_displayBrightnessProcess.state() != QProcess::NotRunning)
+		return;
+	m_displayBrightnessRestartScheduled = false;
+	m_displayBrightnessProxy->disconnectFromServer();
+	setDisplayBrightnessState(m_displayBrightnessRestartAttempts == 0
+		? ServiceState::Starting : ServiceState::Reconnecting);
+	m_displayBrightnessProcess.start();
+}
+
+void ServiceManager::connectDisplayBrightnessClient()
+{
+	if (m_stopping || m_displayBrightnessProxy->isConnected())
+		return;
+	if (m_displayBrightnessConnectAttempts == 0)
+		m_displayBrightnessConnectTimeout.start();
+	++m_displayBrightnessConnectAttempts;
+	m_displayBrightnessProxy->connectToServer(m_displayBrightnessPipeName);
+	const int delay = qMin(100 * (1 << qMin(m_displayBrightnessConnectAttempts - 1, 4)), 1000);
+	m_displayBrightnessRetryTimer.start(delay);
+}
+
+void ServiceManager::scheduleDisplayBrightnessRestart(const QString& reason)
+{
+	if (m_stopping || !m_started || m_displayBrightnessRestartScheduled)
+		return;
+	m_displayBrightnessRestartScheduled = true;
+	m_displayBrightnessConnectTimeout.stop();
+	m_displayBrightnessProxy->disconnectFromServer();
+	if (m_displayBrightnessProcess.state() != QProcess::NotRunning)
+		m_displayBrightnessProcess.kill();
+
+	++m_displayBrightnessRestartAttempts;
+	if (m_displayBrightnessRestartAttempts > 3) {
+		m_displayBrightnessRestartScheduled = false;
+		setDisplayBrightnessState(ServiceState::Failed, reason);
+		qCCritical(serviceManagerLog) << "Display brightness service restart limit reached:" << reason;
+		return;
+	}
+
+	setDisplayBrightnessState(ServiceState::Reconnecting, reason);
+	const int delay = qMin(100 * (1 << (m_displayBrightnessRestartAttempts - 1)), 5000);
+	m_displayBrightnessRetryTimer.start(delay);
+}
+
+void ServiceManager::handleDisplayBrightnessProcessFinished(int exitCode,
+	QProcess::ExitStatus exitStatus)
+{
+	if (m_stopping || m_displayBrightnessRestartAttempts > 3)
+		return;
+	if (m_displayBrightnessRestartScheduled) {
+		m_displayBrightnessRetryTimer.start(qMax(m_displayBrightnessRetryTimer.remainingTime(), 0));
+		return;
+	}
+	scheduleDisplayBrightnessRestart(
+		QStringLiteral("Display brightness service exited unexpectedly (code %1, status %2)")
+		.arg(exitCode).arg(static_cast<int>(exitStatus)));
+}
+
 void ServiceManager::setState(ServiceState state, const QString& reason)
 {
 	m_batteryProxy->setServiceState(state, reason);
 	emit serviceStateChanged(state, reason);
 }
 
+void ServiceManager::setDisplayBrightnessState(ServiceState state, const QString& reason)
+{
+	m_displayBrightnessProxy->setServiceState(state, reason);
+	emit displayBrightnessStateChanged(state, reason);
+}
+
 QString ServiceManager::batteryServicePath() const
 {
 	return QDir(QCoreApplication::applicationDirPath()).filePath(
 		QStringLiteral("battery_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
+}
+
+QString ServiceManager::displayBrightnessServicePath() const
+{
+	return QDir(QCoreApplication::applicationDirPath()).filePath(
+		QStringLiteral("display_brightness_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
 }

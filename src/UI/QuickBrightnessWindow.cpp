@@ -8,10 +8,8 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QTimer>
-#include <QtMath>
 
 namespace {
-    constexpr int kStep = 5;
     constexpr int kMarginRight = 20;
     constexpr int kMarginBottom = 80;
     constexpr int kApplyDelayMs = 16; // debounce del slider
@@ -34,6 +32,24 @@ QuickBrightnessWindow::QuickBrightnessWindow(std::shared_ptr<ISystemDisplayBrigh
 
     setupIcon();
     loadCurrentBrightness();
+
+    if (m_brightness) {
+        connect(m_brightness.get(), &ISystemDisplayBrightness::availabilityChanged,
+            this, [this](bool available, const QString&) {
+                ui->brightnessSlider->setEnabled(available);
+            });
+        connect(m_brightness.get(), &ISystemDisplayBrightness::brightnessChanged,
+            this, [this](int percent) {
+                if (ui->brightnessSlider->isSliderDown() || m_applyTimer->isActive())
+                    return;
+                const int value = qBound(ui->brightnessSlider->minimum(), percent,
+                    ui->brightnessSlider->maximum());
+                const QSignalBlocker blocker(ui->brightnessSlider);
+                ui->brightnessSlider->setValue(value);
+                m_lastApplied = value;
+                m_pendingValue = value;
+            });
+    }
 
     connect(ui->brightnessSlider, &QSlider::valueChanged,
         this, &QuickBrightnessWindow::onSliderValueChanged);
@@ -64,31 +80,18 @@ void QuickBrightnessWindow::loadCurrentBrightness()
 
     // Si no se puede leer, 100 como en el script original.
     const int current = available ? m_brightness->brightnessPercent().value_or(100) : 100;
-    const int snapped = qBound(ui->brightnessSlider->minimum(), snapToStep(current),
+    const int value = qBound(ui->brightnessSlider->minimum(), current,
         ui->brightnessSlider->maximum());
 
     const QSignalBlocker blocker(ui->brightnessSlider);
-    ui->brightnessSlider->setValue(snapped);
-    m_lastApplied = snapped;
-    m_pendingValue = snapped;
-}
-
-int QuickBrightnessWindow::snapToStep(int value)
-{
-    return qRound(value / static_cast<double>(kStep)) * kStep;
+    ui->brightnessSlider->setValue(value);
+    m_lastApplied = value;
+    m_pendingValue = value;
 }
 
 void QuickBrightnessWindow::onSliderValueChanged(int value)
 {
-    // Equivale al paso de 5 de Gtk.Scale.
-    const int snapped = snapToStep(value);
-    if (snapped != value) {
-        const QSignalBlocker blocker(ui->brightnessSlider);
-        ui->brightnessSlider->setValue(snapped);
-    }
-
-    // Debounce: cada cambio reinicia el timer; solo se aplica el valor final.
-    m_pendingValue = snapped;
+    m_pendingValue = value;
     m_applyTimer->start();
 }
 

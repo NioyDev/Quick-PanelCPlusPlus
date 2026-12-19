@@ -37,8 +37,6 @@ private:
     void loadCurrentBrightness();
     void moveToBottomRight();
 
-    static int snapToStep(int value);
-
     Ui::QuickBrightnessWindow* ui = nullptr;
     std::shared_ptr<ISystemDisplayBrightness> m_brightness;
     QTimer* m_applyTimer = nullptr;

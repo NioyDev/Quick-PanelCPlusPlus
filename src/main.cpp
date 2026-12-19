@@ -6,11 +6,11 @@
 #include "Factorys/SystemKeyFactory.h"
 #ifndef USE_MICROSERVICES
 #include "Factorys/SystemBatteryFactory.h"
+#include "Factorys/SystemDisplayBrightnessFactory.h"
 #else
 #include "app_ui/ServiceManager.h"
 #endif
 #include "Factorys/SystemBluetoothControlFactory.h"
-#include "Factorys/SystemDisplayBrightnessFactory.h"
 #include "Factorys/SystemDateTimeSettingsLauncherFactory.h"
 
 int main(int argc, char** argv)
@@ -27,7 +27,11 @@ int main(int argc, char** argv)
     auto systemBattery = ControlBatteryFactory::create();
 #endif
     auto systemBluetooth = SystemBluetoothControlFactory::create();
+#ifdef USE_MICROSERVICES
+    std::shared_ptr<ISystemDisplayBrightness> systemDisplayBrightness = serviceManager.displayBrightness();
+#else
     auto systemDisplayBrightness = SystemDisplayBrightnessFactory::create();
+#endif
     auto systemDateTimeSettings = SystemDateTimeSettingsLauncherFactory::create();
 
     MainWindow window(systemControl, systemKey, systemBattery, systemBluetooth,

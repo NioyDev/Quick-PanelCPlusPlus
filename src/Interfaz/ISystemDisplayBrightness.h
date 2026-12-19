@@ -1,21 +1,25 @@
 #pragma once
 
+#include <QObject>
+
 #include <optional>
 
 /**
  * Contrato para leer/modificar el brillo de la pantalla principal.
  * Cada plataforma (Windows / Linux) implementa su propia estrategia.
  */
-class ISystemDisplayBrightness {
+class ISystemDisplayBrightness : public QObject {
+    Q_OBJECT
+
 public:
-    virtual ~ISystemDisplayBrightness() = default;
+    explicit ISystemDisplayBrightness(QObject* parent = nullptr) : QObject(parent) {}
+    ~ISystemDisplayBrightness() override = default;
 
-    // true si la plataforma puede controlar el brillo (herramienta/driver presente).
     virtual bool isAvailable() const = 0;
-
-    // Brillo actual en porcentaje [0..100]. std::nullopt si no se pudo leer.
     virtual std::optional<int> brightnessPercent() const = 0;
-
-    // Aplica el brillo en porcentaje [0..100] (se recorta si viene fuera de rango).
     virtual bool setBrightnessPercent(int percent) = 0;
+
+signals:
+    void availabilityChanged(bool available, const QString& reason);
+    void brightnessChanged(int percent);
 };

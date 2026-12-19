@@ -4,7 +4,7 @@
 #include <memory>
 
 #ifdef _WIN32
-#include "UtilsWidgets/SystemDisplayBrightness/WinSystemDisplayBrightness.h"
+#include "platform/windows/WinSystemDisplayBrightness.h"
 #else
 #include "UtilsWidgets/SystemDisplayBrightness/LinuxSystemDisplayBrightness.h"
 #endif
