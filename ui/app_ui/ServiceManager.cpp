@@ -13,9 +13,11 @@ ServiceManager::ServiceManager(QObject* parent)
 	, m_batteryProxy(std::make_shared<BatteryServiceProxy>())
 	, m_bluetoothProxy(std::make_shared<BluetoothServiceProxy>())
 	, m_displayBrightnessProxy(std::make_shared<DisplayBrightnessServiceProxy>())
+	, m_controlProxy(std::make_shared<ControlServiceProxy>())
 	, m_pipeName(QStringLiteral("quickpanel_battery"))
 	, m_bluetoothPipeName(QStringLiteral("quickpanel_bluetooth"))
 	, m_displayBrightnessPipeName(QStringLiteral("quickpanel_display_brightness"))
+	, m_controlPipeName(QStringLiteral("quickpanel_control"))
 {
 	m_batteryProcess.setProgram(batteryServicePath());
 	m_batteryProcess.setArguments({QStringLiteral("--pipe"), m_pipeName});
@@ -217,6 +219,71 @@ ServiceManager::ServiceManager(QObject* parent)
 				QStringLiteral("Display brightness service did not become ready within 5 seconds"));
 		}
 	});
+
+	m_controlProcess.setProgram(controlServicePath());
+	m_controlProcess.setArguments({QStringLiteral("--pipe"), m_controlPipeName});
+	connect(&m_controlProcess, &QProcess::started,
+		this, [this] { m_controlConnectAttempts = 0; connectControlClient(); });
+	connect(&m_controlProcess, &QProcess::finished,
+		this, &ServiceManager::handleControlProcessFinished);
+	connect(&m_controlProcess, &QProcess::errorOccurred, this,
+		[this](QProcess::ProcessError error) {
+			if (!m_stopping && error == QProcess::FailedToStart)
+				scheduleControlRestart(m_controlProcess.errorString());
+		});
+	connect(m_controlProxy.get(), &ControlServiceProxy::ready, this, [this] {
+		m_controlConnectTimeout.stop();
+		m_controlRetryTimer.stop();
+		m_controlRestartScheduled = false;
+		m_controlStabilityTimer.start(30000);
+		setControlState(ServiceState::Connected);
+	});
+	connect(m_controlProxy.get(), &ControlServiceProxy::connectionError,
+		this, [this](const QString& reason) {
+			if (!m_stopping && m_controlProcess.state() == QProcess::Running) {
+				m_controlProxy->disconnectFromServer();
+				m_controlRetryTimer.start(100);
+			}
+			qCWarning(serviceManagerLog) << "Control IPC connection issue:" << reason;
+		});
+	connect(m_controlProxy.get(), &ControlServiceProxy::operationError, this,
+		[](const QString& code, const QString& message) {
+			qCWarning(serviceManagerLog) << "Control operation failed:" << code << message;
+		});
+	connect(m_controlProxy.get(), &ControlServiceProxy::availabilityChanged,
+		this, [this](bool available, const QString& reason) {
+			setControlState(available ? ServiceState::Connected : ServiceState::Unavailable, reason);
+		});
+	connect(m_controlProxy.get(), &ControlServiceProxy::disconnected, this, [this] {
+			if (m_stopping || !m_started || m_controlProcess.state() != QProcess::Running)
+				return;
+			scheduleControlRestart(QStringLiteral("Control service IPC connection was lost"));
+		});
+	m_controlRetryTimer.setSingleShot(true);
+	connect(&m_controlRetryTimer, &QTimer::timeout, this, [this] {
+		if (!m_started || m_stopping || m_controlRestartAttempts > 3)
+			return;
+		if (m_controlRestartScheduled && m_controlProcess.state() != QProcess::NotRunning) {
+			m_controlRetryTimer.start(100);
+			return;
+		}
+		if (m_controlProcess.state() == QProcess::NotRunning)
+			startControlService();
+		else
+			connectControlClient();
+	});
+	m_controlConnectTimeout.setSingleShot(true);
+	m_controlConnectTimeout.setInterval(5000);
+	m_controlStabilityTimer.setSingleShot(true);
+	connect(&m_controlStabilityTimer, &QTimer::timeout, this, [this] {
+		m_controlRestartAttempts = 0;
+	});
+	connect(&m_controlConnectTimeout, &QTimer::timeout, this, [this] {
+		if (!m_controlProxy->isConnected() && !m_stopping) {
+			m_controlProcess.kill();
+			scheduleControlRestart(QStringLiteral("Control service did not become ready within 5 seconds"));
+		}
+	});
 }
 
 std::shared_ptr<BatteryServiceProxy> ServiceManager::battery() const
@@ -234,6 +301,11 @@ std::shared_ptr<DisplayBrightnessServiceProxy> ServiceManager::displayBrightness
 	return m_displayBrightnessProxy;
 }
 
+std::shared_ptr<ControlServiceProxy> ServiceManager::control() const
+{
+	return m_controlProxy;
+}
+
 void ServiceManager::start()
 {
 	if (m_started)
@@ -242,6 +314,7 @@ void ServiceManager::start()
 	startBatteryService();
 	startBluetoothService();
 	startDisplayBrightnessService();
+	startControlService();
 }
 
 void ServiceManager::shutdown()
@@ -258,26 +331,33 @@ void ServiceManager::shutdown()
 	m_displayBrightnessRetryTimer.stop();
 	m_displayBrightnessConnectTimeout.stop();
 	m_displayBrightnessStabilityTimer.stop();
+	m_controlRetryTimer.stop();
+	m_controlConnectTimeout.stop();
+	m_controlStabilityTimer.stop();
 	if (m_batteryProcess.state() == QProcess::NotRunning
 		&& m_bluetoothProcess.state() == QProcess::NotRunning
-		&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
+		&& m_displayBrightnessProcess.state() == QProcess::NotRunning
+		&& m_controlProcess.state() == QProcess::NotRunning)
 		return;
 
 	m_batteryProxy->sendShutdown();
 	m_bluetoothProxy->sendShutdown();
 	m_displayBrightnessProxy->sendShutdown();
+	m_controlProxy->sendShutdown();
 	QEventLoop shutdownLoop;
 	QTimer timeout;
 	timeout.setSingleShot(true);
 	auto quitWhenServicesStopped = [this, &shutdownLoop] {
 		if (m_batteryProcess.state() == QProcess::NotRunning
 			&& m_bluetoothProcess.state() == QProcess::NotRunning
-			&& m_displayBrightnessProcess.state() == QProcess::NotRunning)
+			&& m_displayBrightnessProcess.state() == QProcess::NotRunning
+			&& m_controlProcess.state() == QProcess::NotRunning)
 			shutdownLoop.quit();
 	};
 	connect(&m_batteryProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_bluetoothProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_displayBrightnessProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
+	connect(&m_controlProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&timeout, &QTimer::timeout, &shutdownLoop, [this, &shutdownLoop] {
 		if (m_batteryProcess.state() != QProcess::NotRunning)
 			m_batteryProcess.kill();
@@ -285,6 +365,8 @@ void ServiceManager::shutdown()
 			m_bluetoothProcess.kill();
 		if (m_displayBrightnessProcess.state() != QProcess::NotRunning)
 			m_displayBrightnessProcess.kill();
+		if (m_controlProcess.state() != QProcess::NotRunning)
+			m_controlProcess.kill();
 		shutdownLoop.quit();
 	});
 	timeout.start(3000);
@@ -468,6 +550,64 @@ void ServiceManager::handleDisplayBrightnessProcessFinished(int exitCode,
 		.arg(exitCode).arg(static_cast<int>(exitStatus)));
 }
 
+void ServiceManager::startControlService()
+{
+	if (m_stopping || !m_started || m_controlProcess.state() != QProcess::NotRunning)
+		return;
+	m_controlRestartScheduled = false;
+	m_controlProxy->disconnectFromServer();
+	setControlState(m_controlRestartAttempts == 0
+		? ServiceState::Starting : ServiceState::Reconnecting);
+	m_controlProcess.start();
+}
+
+void ServiceManager::connectControlClient()
+{
+	if (m_stopping || m_controlProxy->isConnected())
+		return;
+	if (m_controlConnectAttempts == 0)
+		m_controlConnectTimeout.start();
+	++m_controlConnectAttempts;
+	m_controlProxy->connectToServer(m_controlPipeName);
+	const int delay = qMin(100 * (1 << qMin(m_controlConnectAttempts - 1, 4)), 1000);
+	m_controlRetryTimer.start(delay);
+}
+
+void ServiceManager::scheduleControlRestart(const QString& reason)
+{
+	if (m_stopping || !m_started || m_controlRestartScheduled)
+		return;
+	m_controlRestartScheduled = true;
+	m_controlConnectTimeout.stop();
+	m_controlProxy->disconnectFromServer();
+	if (m_controlProcess.state() != QProcess::NotRunning)
+		m_controlProcess.kill();
+
+	++m_controlRestartAttempts;
+	if (m_controlRestartAttempts > 3) {
+		m_controlRestartScheduled = false;
+		setControlState(ServiceState::Failed, reason);
+		qCCritical(serviceManagerLog) << "Control service restart limit reached:" << reason;
+		return;
+	}
+
+	setControlState(ServiceState::Reconnecting, reason);
+	const int delay = qMin(100 * (1 << (m_controlRestartAttempts - 1)), 5000);
+	m_controlRetryTimer.start(delay);
+}
+
+void ServiceManager::handleControlProcessFinished(int exitCode, QProcess::ExitStatus exitStatus)
+{
+	if (m_stopping || m_controlRestartAttempts > 3)
+		return;
+	if (m_controlRestartScheduled) {
+		m_controlRetryTimer.start(qMax(m_controlRetryTimer.remainingTime(), 0));
+		return;
+	}
+	scheduleControlRestart(QStringLiteral("Control service exited unexpectedly (code %1, status %2)")
+		.arg(exitCode).arg(static_cast<int>(exitStatus)));
+}
+
 void ServiceManager::setState(ServiceState state, const QString& reason)
 {
 	m_batteryProxy->setServiceState(state, reason);
@@ -486,6 +626,11 @@ void ServiceManager::setDisplayBrightnessState(ServiceState state, const QString
 	emit displayBrightnessStateChanged(state, reason);
 }
 
+void ServiceManager::setControlState(ServiceState state, const QString& reason)
+{
+	emit controlStateChanged(state, reason);
+}
+
 QString ServiceManager::batteryServicePath() const
 {
 	return QDir(QCoreApplication::applicationDirPath()).filePath(
@@ -502,4 +647,10 @@ QString ServiceManager::displayBrightnessServicePath() const
 {
 	return QDir(QCoreApplication::applicationDirPath()).filePath(
 		QStringLiteral("display_brightness_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
+}
+
+QString ServiceManager::controlServicePath() const
+{
+	return QDir(QCoreApplication::applicationDirPath()).filePath(
+		QStringLiteral("control_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
 }

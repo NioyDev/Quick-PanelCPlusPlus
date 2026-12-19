@@ -39,19 +39,22 @@ cmake --preset windows-vs2026-debug
 cmake --build --preset windows-vs2026-debug
 ```
 
-La UI inicia `battery_service.exe`, `bluetooth_service.exe` y
-`display_brightness_service.exe` desde su misma carpeta de salida y se conecta
-a ellos por `QLocalSocket`; Bluetooth y batería no requieren package identity
-ni empaquetado. Cada servicio conserva la misma interfaz IPC en ambas
-plataformas. En Windows, Bluetooth usa el backend existente de WinRT/Win32,
-batería usa Win32 y brillo usa WMI/DDC. En Linux, Bluetooth usa BlueZ a través
-de `bluetoothctl`, batería usa UPower y power-profiles-daemon mediante QtDBus,
-y brillo usa `/sys/class/backlight` (que requiere permiso de escritura).
+La UI supervisa `battery_service.exe`, `bluetooth_service.exe`,
+`display_brightness_service.exe` y `control_service.exe` en la misma carpeta de
+salida y se conecta mediante `QLocalSocket`. Ninguno requiere package identity.
+En Windows, batería usa Win32, brillo WMI/DDC y Control consulta GSMTC para
+sesiones multimedia y WASAPI para el volumen maestro del dispositivo. En Linux,
+batería usa UPower/power-profiles-daemon mediante QtDBus, brillo usa
+`/sys/class/backlight` y Control usa MPRIS (`playerctl`) más el volumen del sink
+default (`pactl`). Bluetooth usa las integraciones documentadas en su backend
+por plataforma. Linux está configurado como destino futuro y no se valida en
+esta fase.
 
-El código original en proceso se conserva para la transición; configure con
-`-DUSE_MICROSERVICES=OFF` para usar esos backends monolíticos. El calendario
-visual continúa usando `QCalendarWidget` en la UI. La configuración de Windows
-se compila con:
+Los módulos migrados se ejecutan mediante servicios locales; no existe el
+modo monolítico `USE_MICROSERVICES=OFF`. El calendario visual continúa usando
+`QCalendarWidget` en la UI. El panel multimedia permanece visible tanto al
+reproducir como al pausar; se oculta al detenerse o cerrarse la sesión, y se
+puede cerrar manualmente con el botón `×`. La configuración de Windows se compila con:
 
 ```powershell
 cmake --preset windows-vs2026-debug

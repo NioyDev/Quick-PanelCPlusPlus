@@ -6,7 +6,7 @@
 
 namespace IpcProtocol {
 
-inline constexpr int Version = 1;
+inline constexpr int Version = 2;
 inline constexpr quint32 MaximumPayloadBytes = 4U * 1024U * 1024U;
 
 enum class FrameStatus { Incomplete, Complete, Invalid };

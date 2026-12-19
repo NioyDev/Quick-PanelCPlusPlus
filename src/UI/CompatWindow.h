@@ -29,9 +29,12 @@ private slots:
 
 private:
     void positionTopLeft();
+    void dismissMediaWindow();
     Ui::CompatWindow* ui;
     std::shared_ptr<ISystemControl> m_systemControl;
     QTimer* m_hideTimer;
+    bool m_mediaSessionActive = false;
+    bool m_mediaWindowDismissed = false;
 
 protected:
 	void closeEvent(QCloseEvent* event) override;

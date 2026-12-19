@@ -1,13 +1,9 @@
 #pragma once
 
+#include "ControlTypes.h"
+
 #include <QObject>
 #include <QString>
-
-struct MediaInfo {
-    QString title;
-    QString artist;
-    QString artPath;
-};
 
 class ISystemControl : public QObject {
     Q_OBJECT

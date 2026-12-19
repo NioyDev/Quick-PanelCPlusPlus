@@ -2,6 +2,7 @@
 
 #include "BatteryServiceProxy.h"
 #include "BluetoothServiceProxy.h"
+#include "ControlServiceProxy.h"
 #include "DisplayBrightnessServiceProxy.h"
 
 #include <QProcess>
@@ -17,6 +18,7 @@ public:
 	std::shared_ptr<BatteryServiceProxy> battery() const;
 	std::shared_ptr<BluetoothServiceProxy> bluetooth() const;
 	std::shared_ptr<DisplayBrightnessServiceProxy> displayBrightness() const;
+	std::shared_ptr<ControlServiceProxy> control() const;
 	void start();
 	void shutdown();
 
@@ -24,6 +26,7 @@ signals:
 	void serviceStateChanged(ServiceState state, const QString& reason);
 	void bluetoothStateChanged(ServiceState state, const QString& reason);
 	void displayBrightnessStateChanged(ServiceState state, const QString& reason);
+	void controlStateChanged(ServiceState state, const QString& reason);
 
 private slots:
 	void startBatteryService();
@@ -38,21 +41,29 @@ private slots:
 	void connectDisplayBrightnessClient();
 	void scheduleDisplayBrightnessRestart(const QString& reason);
 	void handleDisplayBrightnessProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
+	void startControlService();
+	void connectControlClient();
+	void scheduleControlRestart(const QString& reason);
+	void handleControlProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
 	void setState(ServiceState state, const QString& reason = {});
 	void setBluetoothState(ServiceState state, const QString& reason = {});
 	void setDisplayBrightnessState(ServiceState state, const QString& reason = {});
+	void setControlState(ServiceState state, const QString& reason = {});
 	QString batteryServicePath() const;
 	QString bluetoothServicePath() const;
 	QString displayBrightnessServicePath() const;
+	QString controlServicePath() const;
 
 	std::shared_ptr<BatteryServiceProxy> m_batteryProxy;
 	std::shared_ptr<BluetoothServiceProxy> m_bluetoothProxy;
 	std::shared_ptr<DisplayBrightnessServiceProxy> m_displayBrightnessProxy;
+	std::shared_ptr<ControlServiceProxy> m_controlProxy;
 	QProcess m_batteryProcess;
 	QProcess m_bluetoothProcess;
 	QProcess m_displayBrightnessProcess;
+	QProcess m_controlProcess;
 	QTimer m_retryTimer;
 	QTimer m_connectTimeout;
 	QTimer m_stabilityTimer;
@@ -62,18 +73,25 @@ private:
 	QTimer m_displayBrightnessRetryTimer;
 	QTimer m_displayBrightnessConnectTimeout;
 	QTimer m_displayBrightnessStabilityTimer;
+	QTimer m_controlRetryTimer;
+	QTimer m_controlConnectTimeout;
+	QTimer m_controlStabilityTimer;
 	QString m_pipeName;
 	QString m_bluetoothPipeName;
 	QString m_displayBrightnessPipeName;
+	QString m_controlPipeName;
 	int m_restartAttempts = 0;
 	int m_connectAttempts = 0;
 	int m_bluetoothRestartAttempts = 0;
 	int m_bluetoothConnectAttempts = 0;
 	int m_displayBrightnessRestartAttempts = 0;
 	int m_displayBrightnessConnectAttempts = 0;
+	int m_controlRestartAttempts = 0;
+	int m_controlConnectAttempts = 0;
 	bool m_started = false;
 	bool m_restartScheduled = false;
 	bool m_bluetoothRestartScheduled = false;
 	bool m_displayBrightnessRestartScheduled = false;
+	bool m_controlRestartScheduled = false;
 	bool m_stopping = false;
 };

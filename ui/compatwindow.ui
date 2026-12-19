@@ -56,6 +56,25 @@
         </item>
        </layout>
       </item>
+      <item alignment="Qt::AlignTop">
+       <widget class="QPushButton" name="btnClose">
+        <property name="maximumSize">
+         <size>
+          <width>28</width>
+          <height>28</height>
+         </size>
+        </property>
+        <property name="toolTip">
+         <string>Cerrar panel multimedia</string>
+        </property>
+        <property name="accessibleName">
+         <string>Cerrar panel multimedia</string>
+        </property>
+        <property name="text">
+         <string>×</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </item>
     <item>

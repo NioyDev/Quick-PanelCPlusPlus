@@ -31,6 +31,7 @@ CompatWindow::CompatWindow(std::shared_ptr<ISystemControl> systemControl, QWidge
     connect(ui->btnPrev, &QPushButton::clicked, this, &CompatWindow::onBtnPrevClicked);
     connect(ui->btnPlayPause, &QPushButton::clicked, this, &CompatWindow::onBtnPlayPauseClicked);
     connect(ui->btnNext, &QPushButton::clicked, this, &CompatWindow::onBtnNextClicked);
+    connect(ui->btnClose, &QPushButton::clicked, this, &CompatWindow::dismissMediaWindow);
 }
 
 CompatWindow::~CompatWindow() {
@@ -53,9 +54,16 @@ void CompatWindow::showTemporary(int durationMs) {
 }
 
 void CompatWindow::closeEvent(QCloseEvent* event) {
-    this->hide();
+    m_mediaWindowDismissed = m_mediaSessionActive;
+    hide();
     m_hideTimer->stop();
     event->ignore();
+}
+
+void CompatWindow::dismissMediaWindow() {
+    m_mediaWindowDismissed = m_mediaSessionActive;
+    hide();
+    m_hideTimer->stop();
 }
 
 void CompatWindow::enterEvent(QEnterEvent* event) {
@@ -65,41 +73,46 @@ void CompatWindow::enterEvent(QEnterEvent* event) {
 }
 
 void CompatWindow::leaveEvent(QEvent* event) {
-    // Al quitar el mouse, espera 2 segundos y se oculta
-    m_hideTimer->start(2000);
+    if (!m_mediaSessionActive)
+        m_hideTimer->start(2000);
     QMainWindow::leaveEvent(event);
 }
 
 void CompatWindow::onVolumeSliderChanged(int value) {
-    if (m_systemControl) {
+    if (m_systemControl)
         m_systemControl->setVolume(value);
-    }
-    m_hideTimer->start(3000);
+    if (!m_mediaSessionActive)
+        m_hideTimer->start(3000);
 }
 
 void CompatWindow::onBtnPrevClicked() {
     if (m_systemControl) m_systemControl->runPlayerctl("previous");
-    m_hideTimer->start(3000);
+    if (!m_mediaSessionActive) m_hideTimer->start(3000);
 }
 
 void CompatWindow::onBtnPlayPauseClicked() {
     if (m_systemControl) m_systemControl->runPlayerctl("play-pause");
-    m_hideTimer->start(3000);
+    if (!m_mediaSessionActive) m_hideTimer->start(3000);
 }
 
 void CompatWindow::onBtnNextClicked() {
     if (m_systemControl) m_systemControl->runPlayerctl("next");
-    m_hideTimer->start(3000);
+    if (!m_mediaSessionActive) m_hideTimer->start(3000);
 }
 
 void CompatWindow::updateMediaInfo(const MediaInfo& info) {
-    if (info.title.isEmpty()) {
-        this->hide();
+    if (!info.sessionActive) {
+        m_mediaSessionActive = false;
+        m_mediaWindowDismissed = false;
+        hide();
         m_hideTimer->stop();
         return;
     }
 
-    ui->labelTitle->setText(info.title);
+    if (!m_mediaSessionActive)
+        m_mediaWindowDismissed = false;
+    m_mediaSessionActive = true;
+    ui->labelTitle->setText(info.title.isEmpty() ? tr("Reproduciendo") : info.title);
     ui->labelArtist->setText(info.artist.isEmpty() ? "Desconocido" : info.artist);
 
     if (!info.artPath.isEmpty()) {
@@ -109,8 +122,11 @@ void CompatWindow::updateMediaInfo(const MediaInfo& info) {
         ui->labelCover->clear();
     }
 
-    // Muestra la ventana en la esquina superior izquierda durante 3 segundos
-    showTemporary(3000);
+    if (!m_mediaWindowDismissed) {
+        positionTopLeft();
+        m_hideTimer->stop();
+        show();
+    }
 }
 
 void CompatWindow::updateVolume(int volume) {
@@ -118,6 +134,13 @@ void CompatWindow::updateVolume(int volume) {
     ui->sliderVolume->setValue(volume);
     ui->sliderVolume->blockSignals(false);
 
-    // Muestra la ventana al cambiar el volumen desde el sistema
-    showTemporary(3000);
+    if (m_mediaSessionActive) {
+        if (!m_mediaWindowDismissed) {
+            positionTopLeft();
+            m_hideTimer->stop();
+            show();
+        }
+    } else {
+        showTemporary(3000);
+    }
 }
