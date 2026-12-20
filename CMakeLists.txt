@@ -35,6 +35,8 @@ set(SOURCES
     src/UI/QuickBluetoothWindow.cpp
     src/UI/QuickBrightnessWindow.cpp
     src/UI/ClockCalendarPopupWindow.cpp
+    src/UI/ApplicationCatalog.cpp
+    src/UI/QuickLauncherWindow.cpp
     ui/mainwindow.ui
     ui/compatwindow.ui
     ui/keysequencewindow.ui
@@ -54,6 +56,8 @@ set(HEADERS
     src/UI/QuickBluetoothWindow.h
     src/UI/QuickBrightnessWindow.h
     src/UI/ClockCalendarPopupWindow.h
+    src/UI/ApplicationCatalog.h
+    src/UI/QuickLauncherWindow.h
 )
 
 if(WIN32)
@@ -112,7 +116,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     services/bluetooth_service
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets)
+target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets Qt6::Concurrent)
 target_compile_options(${PROJECT_NAME} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive-;/Zc:__cplusplus;/utf-8;/EHsc>
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
@@ -138,6 +142,8 @@ if(WIN32)
         Dxva2
         ole32
         oleaut32
+        propsys
+        shell32
         wbemuuid
     )
     get_filename_component(QT_INSTALL_DIR "${Qt6_DIR}/../../.." ABSOLUTE)

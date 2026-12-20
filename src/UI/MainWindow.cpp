@@ -2,6 +2,8 @@
 #include "ui_mainwindow.h"
 #include <QScreen>
 #include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QResizeEvent>
 
 MainWindow::MainWindow(std::shared_ptr<ISystemControl> systemControl, std::shared_ptr<ISystemKey> systemKey,
     std::shared_ptr<ISystemBattery> systemBattery, std::shared_ptr<ISystemBluetoothControl> systemBluetooth,
@@ -19,6 +21,26 @@ MainWindow::MainWindow(std::shared_ptr<ISystemControl> systemControl, std::share
 {
     ui->setupUi(this);
 
+    m_launcherButton = new QPushButton(QStringLiteral("≡"), ui->centralwidget);
+    m_launcherButton->setObjectName(QStringLiteral("btnLauncher"));
+    m_launcherButton->setCursor(Qt::PointingHandCursor);
+    m_launcherButton->setFixedSize(36, 28);
+    m_launcherButton->setStyleSheet(QStringLiteral(R"(
+        QPushButton#btnLauncher {
+            background-color: rgba(39, 39, 42, 0.08);
+            color: #18181b;
+            font-weight: bold;
+            font-size: 13px;
+            border: 2px solid #27272a;
+            border-radius: 4px;
+            padding: 1px 4px;
+        }
+        QPushButton#btnLauncher:hover {
+            background-color: rgba(39, 39, 42, 0.20);
+            border-color: #3f3f46;
+        }
+    )"));
+
     this->setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     this->setAttribute(Qt::WA_TranslucentBackground);
 
@@ -33,12 +55,16 @@ MainWindow::MainWindow(std::shared_ptr<ISystemControl> systemControl, std::share
     m_QuickBluetoothWindow = std::make_unique<QuickBluetoothWindow>(m_systemBluetooth, this);
     m_QuickBrightnessWindow = std::make_unique<QuickBrightnessWindow>(m_systemDisplayBrightness, this);
     m_ClockCalendarPopupWindow = std::make_unique<ClockCalendarPopupWindow>(m_systemDateTimeSettings, this);
+    m_quickLauncherWindow = std::make_unique<QuickLauncherWindow>(this);
 
     // Conexiones de botones a slots
     connect(ui->btnBattery, &QPushButton::clicked, this, &MainWindow::onBatteryClicked);
     connect(ui->btnBluetooth, &QPushButton::clicked, this, &MainWindow::onBluetoothClicked);
     connect(ui->btnBrightness, &QPushButton::clicked, this, &MainWindow::onBrightnessClicked);
     connect(ui->btnClock, &QPushButton::clicked, this, &MainWindow::onClockClicked);
+    connect(m_launcherButton, &QPushButton::clicked, this, &MainWindow::onLauncherClicked);
+    connect(m_systemKey.get(), &ISystemKey::toggleRequested,
+        this, &MainWindow::toggleQuickLauncher);
 
     // Timer de ocultación de batería
     m_batteryHideTimer = new QTimer(this);
@@ -68,10 +94,28 @@ MainWindow::MainWindow(std::shared_ptr<ISystemControl> systemControl, std::share
     updateClockButton();
     updateBatteryWindowPosition();
     updateBrightnessWindowPosition();
+    updateLauncherButtonPosition();
 }
 
 MainWindow::~MainWindow() {
     delete ui;
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateLauncherButtonPosition();
+    QTimer::singleShot(0, this, &MainWindow::updateLauncherButtonPosition);
+}
+
+void MainWindow::updateLauncherButtonPosition() {
+    if (!ui || !m_launcherButton || !ui->centralwidget)
+        return;
+
+    const QRect area = ui->centralwidget->rect();
+    const int x = area.center().x() - m_launcherButton->width() / 2;
+    const int y = area.center().y() - m_launcherButton->height() / 2;
+    m_launcherButton->move(x, y);
+    m_launcherButton->raise();
 }
 
 void MainWindow::updateClockButton() {
@@ -81,6 +125,16 @@ void MainWindow::updateClockButton() {
     const QString dateStr = ClockCalendarPopupWindow::getFormattedDate();
 
     ui->btnClock->setText(QString("%1\n%2").arg(timeStr, dateStr));
+}
+
+void MainWindow::onLauncherClicked() {
+    toggleQuickLauncher();
+}
+
+void MainWindow::toggleQuickLauncher() {
+    if (!m_quickLauncherWindow)
+        return;
+    m_quickLauncherWindow->toggleVisibility();
 }
 
 void MainWindow::onClockClicked() {

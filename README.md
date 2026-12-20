@@ -53,6 +53,22 @@ ajustes de teclado. Bluetooth usa las integraciones documentadas en su backend
 por plataforma. Linux está configurado como destino futuro y no se valida en
 esta fase.
 
+El Quick Launcher usa Qt 6 y se integra dentro de la UI: busca aplicaciones,
+filtra por categorías y se abre con el botón `≡` o con `Ctrl+K` en Windows y
+`Super+K` en Linux. En Windows descubre accesos directos del Menú Inicio y Escritorio y programas
+registrados en Windows (incluidas las claves App Paths de 32 y 64 bits). No
+muestra ejecutables ni archivos sueltos en la lista inicial; al escribir al
+menos tres caracteres consulta Windows Search (`SystemIndex`) para encontrar
+aplicaciones indexadas, incluidas las empaquetadas, y resuelve estas últimas
+mediante AppsFolder. La búsqueda se ejecuta en segundo plano; depende de que
+Windows Search tenga indexada la ubicación. El filtrado empieza tras 50 ms sin
+escritura para mantener la UI receptiva.
+En Linux lee entradas
+`.desktop` de
+
+`~/.local/share/applications`, `/usr/share/applications` y
+`/usr/local/share/applications`. Linux permanece implementado pero no validado.
+
 Los módulos migrados se ejecutan mediante servicios locales; no existe el
 modo monolítico `USE_MICROSERVICES=OFF`. El calendario visual continúa usando
 `QCalendarWidget` en la UI; la apertura de los ajustes del sistema se ejecuta

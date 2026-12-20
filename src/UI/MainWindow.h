@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QTimer>
+#include <QPushButton>
 #include <memory>
 #include "Interfaz/ISystemControl.h"
 #include "Interfaz/ISystemKey.h"
@@ -15,6 +16,7 @@
 #include "QuickBluetoothWindow.h"
 #include "QuickBrightnessWindow.h"
 #include "ClockCalendarPopupWindow.h"
+#include "QuickLauncherWindow.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -31,6 +33,9 @@ public:
         QWidget* parent = nullptr);
     ~MainWindow() override;
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private slots:
     void updateBatteryStatus();
     void updateClockButton();
@@ -38,12 +43,17 @@ private slots:
     void onBluetoothClicked();
     void onBrightnessClicked();
     void onClockClicked();
+    void onLauncherClicked();
+
+public slots:
+    void toggleQuickLauncher();
 
 private:
     void updateBluetoothWindowPosition();
     void updateBatteryWindowPosition();
     void updateBrightnessWindowPosition();
     void updateClockWindowPosition();
+    void updateLauncherButtonPosition();
     void setupPanelGeometry(QWidget* widget, double widthRatio = 0.90, double heightRatio = 0.05);
 
     Ui::MainWindow* ui;
@@ -61,8 +71,10 @@ private:
     std::unique_ptr<QuickBluetoothWindow> m_QuickBluetoothWindow;
     std::unique_ptr<QuickBrightnessWindow> m_QuickBrightnessWindow;
     std::unique_ptr<ClockCalendarPopupWindow> m_ClockCalendarPopupWindow;
+    std::unique_ptr<QuickLauncherWindow> m_quickLauncherWindow;
 
     QTimer* m_batteryTimer = nullptr;
+    QPushButton* m_launcherButton = nullptr;
     QTimer* m_batteryHideTimer = nullptr;
     QTimer* m_clockTimer = nullptr;
 };

@@ -45,7 +45,6 @@ void KeySequenceWindow::toggleVisibility() {
 }
 
 void KeySequenceWindow::setupConnections() {
-    connect(m_systemKey.get(), &ISystemKey::toggleRequested, this, &KeySequenceWindow::toggleVisibility);
     connect(m_systemKey.get(), &ISystemKey::snapshotChanged,
         this, &KeySequenceWindow::applySnapshot);
     connect(m_systemKey.get(), &ISystemKey::operationSucceeded, this,
