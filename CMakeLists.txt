@@ -23,6 +23,7 @@ add_subdirectory(services/battery_service)
 add_subdirectory(services/bluetooth_service)
 add_subdirectory(services/display_brightness_service)
 add_subdirectory(services/control_service)
+add_subdirectory(services/date_time_settings_service)
 
 set(SOURCES
     src/main.cpp
@@ -57,8 +58,6 @@ set(HEADERS
 if(WIN32)
     list(APPEND HEADERS src/UtilsWidgets/SystemKey/WinSystemKey.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemKey/WinSystemKey.cpp)
-    list(APPEND HEADERS src/UtilsWidgets/SystemDateTime/WinSystemDateTimeSettingsLauncher.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemDateTime/WinSystemDateTimeSettingsLauncher.cpp)
     add_compile_definitions(
         _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         WIN32_LEAN_AND_MEAN
@@ -67,8 +66,6 @@ if(WIN32)
 elseif(UNIX AND NOT APPLE)
     list(APPEND HEADERS src/UtilsWidgets/SystemKey/LinuxSystemKey.h)
     list(APPEND SOURCES src/UtilsWidgets/SystemKey/LinuxSystemKey.cpp)
-    list(APPEND HEADERS src/UtilsWidgets/SystemDateTime/LinuxSystemDateTimeSettingsLauncher.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemDateTime/LinuxSystemDateTimeSettingsLauncher.cpp)
 else()
     message(FATAL_ERROR "Unsupported operating system")
 endif()
@@ -76,12 +73,14 @@ endif()
 list(APPEND HEADERS
     src/Interfaz/ISystemBattery.h
     src/Interfaz/ISystemDisplayBrightness.h
+    src/Interfaz/ISystemDateTimeSettingsLauncher.h
 )
 list(APPEND SOURCES
     ui/app_ui/BatteryServiceProxy.cpp
     ui/app_ui/BluetoothServiceProxy.cpp
     ui/app_ui/DisplayBrightnessServiceProxy.cpp
     ui/app_ui/ControlServiceProxy.cpp
+    ui/app_ui/DateTimeSettingsServiceProxy.cpp
     ui/app_ui/ServiceManager.cpp
 )
 list(APPEND HEADERS
@@ -89,6 +88,7 @@ list(APPEND HEADERS
     ui/app_ui/DisplayBrightnessServiceProxy.h
     ui/app_ui/BluetoothServiceProxy.h
     ui/app_ui/ControlServiceProxy.h
+    ui/app_ui/DateTimeSettingsServiceProxy.h
     ui/app_ui/ServiceManager.h
 )
 
@@ -126,12 +126,13 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ipc_common)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     APP_EXECUTABLE_SUFFIX=\"${CMAKE_EXECUTABLE_SUFFIX}\"
 )
-add_dependencies(${PROJECT_NAME} battery_service bluetooth_service display_brightness_service control_service)
+add_dependencies(${PROJECT_NAME} battery_service bluetooth_service display_brightness_service control_service date_time_settings_service)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
-set_target_properties(battery_service bluetooth_service display_brightness_service control_service PROPERTIES
+set_target_properties(battery_service bluetooth_service display_brightness_service control_service
+    date_time_settings_service PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
 

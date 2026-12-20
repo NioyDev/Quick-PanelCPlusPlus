@@ -33,6 +33,7 @@ protected:
 private slots:
     void updateClock();
     void onDateTimeSettingsClicked();
+    void onDateTimeSettingsLaunchFinished(bool success, const QString& error);
 
 private:
     void applyStyle();
@@ -41,6 +42,7 @@ private:
     Ui::ClockCalendarPopupWindow* ui;
     std::shared_ptr<ISystemDateTimeSettingsLauncher> m_settingsLauncher;
     QTimer* m_clockTimer = nullptr;
+    bool m_settingsLaunchPending = false;
     QString m_dateFormat;   // "dd/MM/yyyy", "MM/dd/yyyy" o "yyyy/MM/dd"
     QDate m_lastDate;
 };

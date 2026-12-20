@@ -1,10 +1,18 @@
 #pragma once
 
-// Abre el panel de ajustes de fecha/hora/calendario del sistema operativo.
-class ISystemDateTimeSettingsLauncher {
-public:
-    virtual ~ISystemDateTimeSettingsLauncher() = default;
+#include <QObject>
+#include <QString>
 
-    // Devuelve true si se logró lanzar algún panel/herramienta de ajustes.
+class ISystemDateTimeSettingsLauncher : public QObject {
+    Q_OBJECT
+
+public:
+    explicit ISystemDateTimeSettingsLauncher(QObject* parent = nullptr) : QObject(parent) {}
+    ~ISystemDateTimeSettingsLauncher() override = default;
+
+    // Returns whether the request was accepted by the local service; completion is asynchronous.
     virtual bool openDateTimeSettings() = 0;
+
+signals:
+    void operationFinished(bool success, const QString& error);
 };

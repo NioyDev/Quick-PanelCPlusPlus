@@ -14,10 +14,12 @@ ServiceManager::ServiceManager(QObject* parent)
 	, m_bluetoothProxy(std::make_shared<BluetoothServiceProxy>())
 	, m_displayBrightnessProxy(std::make_shared<DisplayBrightnessServiceProxy>())
 	, m_controlProxy(std::make_shared<ControlServiceProxy>())
+	, m_dateTimeSettingsProxy(std::make_shared<DateTimeSettingsServiceProxy>())
 	, m_pipeName(QStringLiteral("quickpanel_battery"))
 	, m_bluetoothPipeName(QStringLiteral("quickpanel_bluetooth"))
 	, m_displayBrightnessPipeName(QStringLiteral("quickpanel_display_brightness"))
 	, m_controlPipeName(QStringLiteral("quickpanel_control"))
+	, m_dateTimeSettingsPipeName(QStringLiteral("quickpanel_date_time_settings"))
 {
 	m_batteryProcess.setProgram(batteryServicePath());
 	m_batteryProcess.setArguments({QStringLiteral("--pipe"), m_pipeName});
@@ -284,6 +286,69 @@ ServiceManager::ServiceManager(QObject* parent)
 			scheduleControlRestart(QStringLiteral("Control service did not become ready within 5 seconds"));
 		}
 	});
+
+	m_dateTimeSettingsProcess.setProgram(dateTimeSettingsServicePath());
+	m_dateTimeSettingsProcess.setArguments({QStringLiteral("--pipe"), m_dateTimeSettingsPipeName});
+	connect(&m_dateTimeSettingsProcess, &QProcess::started,
+		this, [this] { m_dateTimeSettingsConnectAttempts = 0; connectDateTimeSettingsClient(); });
+	connect(&m_dateTimeSettingsProcess, &QProcess::finished,
+		this, &ServiceManager::handleDateTimeSettingsProcessFinished);
+	connect(&m_dateTimeSettingsProcess, &QProcess::errorOccurred, this,
+		[this](QProcess::ProcessError error) {
+			if (!m_stopping && error == QProcess::FailedToStart)
+				scheduleDateTimeSettingsRestart(m_dateTimeSettingsProcess.errorString());
+		});
+	connect(m_dateTimeSettingsProxy.get(), &DateTimeSettingsServiceProxy::ready, this, [this] {
+		m_dateTimeSettingsConnectTimeout.stop();
+		m_dateTimeSettingsRetryTimer.stop();
+		m_dateTimeSettingsRestartScheduled = false;
+		m_dateTimeSettingsStabilityTimer.start(30000);
+		setDateTimeSettingsState(ServiceState::Connected);
+	});
+	connect(m_dateTimeSettingsProxy.get(), &DateTimeSettingsServiceProxy::connectionError,
+		this, [this](const QString& reason) {
+			if (!m_stopping && m_dateTimeSettingsProcess.state() == QProcess::Running) {
+				m_dateTimeSettingsProxy->disconnectFromServer();
+				m_dateTimeSettingsRetryTimer.start(100);
+			}
+			qCWarning(serviceManagerLog) << "Date/time settings IPC connection issue:" << reason;
+		});
+	connect(m_dateTimeSettingsProxy.get(), &DateTimeSettingsServiceProxy::serviceError, this,
+		[](const QString& code, const QString& message) {
+			qCWarning(serviceManagerLog) << "Date/time settings operation failed:" << code << message;
+		});
+	connect(m_dateTimeSettingsProxy.get(), &DateTimeSettingsServiceProxy::disconnected, this, [this] {
+		if (m_stopping || !m_started || m_dateTimeSettingsProcess.state() != QProcess::Running)
+			return;
+		scheduleDateTimeSettingsRestart(QStringLiteral("Date/time settings service IPC connection was lost"));
+	});
+	m_dateTimeSettingsRetryTimer.setSingleShot(true);
+	connect(&m_dateTimeSettingsRetryTimer, &QTimer::timeout, this, [this] {
+		if (!m_started || m_stopping || m_dateTimeSettingsRestartAttempts > 3)
+			return;
+		if (m_dateTimeSettingsRestartScheduled
+			&& m_dateTimeSettingsProcess.state() != QProcess::NotRunning) {
+			m_dateTimeSettingsRetryTimer.start(100);
+			return;
+		}
+		if (m_dateTimeSettingsProcess.state() == QProcess::NotRunning)
+			startDateTimeSettingsService();
+		else
+			connectDateTimeSettingsClient();
+	});
+	m_dateTimeSettingsConnectTimeout.setSingleShot(true);
+	m_dateTimeSettingsConnectTimeout.setInterval(5000);
+	m_dateTimeSettingsStabilityTimer.setSingleShot(true);
+	connect(&m_dateTimeSettingsStabilityTimer, &QTimer::timeout, this, [this] {
+		m_dateTimeSettingsRestartAttempts = 0;
+	});
+	connect(&m_dateTimeSettingsConnectTimeout, &QTimer::timeout, this, [this] {
+		if (!m_dateTimeSettingsProxy->isConnected() && !m_stopping) {
+			m_dateTimeSettingsProcess.kill();
+			scheduleDateTimeSettingsRestart(
+				QStringLiteral("Date/time settings service did not become ready within 5 seconds"));
+		}
+	});
 }
 
 std::shared_ptr<BatteryServiceProxy> ServiceManager::battery() const
@@ -306,6 +371,11 @@ std::shared_ptr<ControlServiceProxy> ServiceManager::control() const
 	return m_controlProxy;
 }
 
+std::shared_ptr<DateTimeSettingsServiceProxy> ServiceManager::dateTimeSettings() const
+{
+	return m_dateTimeSettingsProxy;
+}
+
 void ServiceManager::start()
 {
 	if (m_started)
@@ -315,6 +385,7 @@ void ServiceManager::start()
 	startBluetoothService();
 	startDisplayBrightnessService();
 	startControlService();
+	startDateTimeSettingsService();
 }
 
 void ServiceManager::shutdown()
@@ -334,16 +405,21 @@ void ServiceManager::shutdown()
 	m_controlRetryTimer.stop();
 	m_controlConnectTimeout.stop();
 	m_controlStabilityTimer.stop();
+	m_dateTimeSettingsRetryTimer.stop();
+	m_dateTimeSettingsConnectTimeout.stop();
+	m_dateTimeSettingsStabilityTimer.stop();
 	if (m_batteryProcess.state() == QProcess::NotRunning
 		&& m_bluetoothProcess.state() == QProcess::NotRunning
 		&& m_displayBrightnessProcess.state() == QProcess::NotRunning
-		&& m_controlProcess.state() == QProcess::NotRunning)
+		&& m_controlProcess.state() == QProcess::NotRunning
+		&& m_dateTimeSettingsProcess.state() == QProcess::NotRunning)
 		return;
 
 	m_batteryProxy->sendShutdown();
 	m_bluetoothProxy->sendShutdown();
 	m_displayBrightnessProxy->sendShutdown();
 	m_controlProxy->sendShutdown();
+	m_dateTimeSettingsProxy->sendShutdown();
 	QEventLoop shutdownLoop;
 	QTimer timeout;
 	timeout.setSingleShot(true);
@@ -351,13 +427,15 @@ void ServiceManager::shutdown()
 		if (m_batteryProcess.state() == QProcess::NotRunning
 			&& m_bluetoothProcess.state() == QProcess::NotRunning
 			&& m_displayBrightnessProcess.state() == QProcess::NotRunning
-			&& m_controlProcess.state() == QProcess::NotRunning)
+			&& m_controlProcess.state() == QProcess::NotRunning
+			&& m_dateTimeSettingsProcess.state() == QProcess::NotRunning)
 			shutdownLoop.quit();
 	};
 	connect(&m_batteryProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_bluetoothProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_displayBrightnessProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&m_controlProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
+	connect(&m_dateTimeSettingsProcess, &QProcess::finished, &shutdownLoop, quitWhenServicesStopped);
 	connect(&timeout, &QTimer::timeout, &shutdownLoop, [this, &shutdownLoop] {
 		if (m_batteryProcess.state() != QProcess::NotRunning)
 			m_batteryProcess.kill();
@@ -367,6 +445,8 @@ void ServiceManager::shutdown()
 			m_displayBrightnessProcess.kill();
 		if (m_controlProcess.state() != QProcess::NotRunning)
 			m_controlProcess.kill();
+		if (m_dateTimeSettingsProcess.state() != QProcess::NotRunning)
+			m_dateTimeSettingsProcess.kill();
 		shutdownLoop.quit();
 	});
 	timeout.start(3000);
@@ -608,6 +688,66 @@ void ServiceManager::handleControlProcessFinished(int exitCode, QProcess::ExitSt
 		.arg(exitCode).arg(static_cast<int>(exitStatus)));
 }
 
+void ServiceManager::startDateTimeSettingsService()
+{
+	if (m_stopping || !m_started || m_dateTimeSettingsProcess.state() != QProcess::NotRunning)
+		return;
+	m_dateTimeSettingsRestartScheduled = false;
+	m_dateTimeSettingsProxy->disconnectFromServer();
+	setDateTimeSettingsState(m_dateTimeSettingsRestartAttempts == 0
+		? ServiceState::Starting : ServiceState::Reconnecting);
+	m_dateTimeSettingsProcess.start();
+}
+
+void ServiceManager::connectDateTimeSettingsClient()
+{
+	if (m_stopping || m_dateTimeSettingsProxy->isConnected())
+		return;
+	if (m_dateTimeSettingsConnectAttempts == 0)
+		m_dateTimeSettingsConnectTimeout.start();
+	++m_dateTimeSettingsConnectAttempts;
+	m_dateTimeSettingsProxy->connectToServer(m_dateTimeSettingsPipeName);
+	const int delay = qMin(100 * (1 << qMin(m_dateTimeSettingsConnectAttempts - 1, 4)), 1000);
+	m_dateTimeSettingsRetryTimer.start(delay);
+}
+
+void ServiceManager::scheduleDateTimeSettingsRestart(const QString& reason)
+{
+	if (m_stopping || !m_started || m_dateTimeSettingsRestartScheduled)
+		return;
+	m_dateTimeSettingsRestartScheduled = true;
+	m_dateTimeSettingsConnectTimeout.stop();
+	m_dateTimeSettingsProxy->disconnectFromServer();
+	if (m_dateTimeSettingsProcess.state() != QProcess::NotRunning)
+		m_dateTimeSettingsProcess.kill();
+
+	++m_dateTimeSettingsRestartAttempts;
+	if (m_dateTimeSettingsRestartAttempts > 3) {
+		m_dateTimeSettingsRestartScheduled = false;
+		setDateTimeSettingsState(ServiceState::Failed, reason);
+		qCCritical(serviceManagerLog) << "Date/time settings service restart limit reached:" << reason;
+		return;
+	}
+
+	setDateTimeSettingsState(ServiceState::Reconnecting, reason);
+	const int delay = qMin(100 * (1 << (m_dateTimeSettingsRestartAttempts - 1)), 5000);
+	m_dateTimeSettingsRetryTimer.start(delay);
+}
+
+void ServiceManager::handleDateTimeSettingsProcessFinished(int exitCode,
+	QProcess::ExitStatus exitStatus)
+{
+	if (m_stopping || m_dateTimeSettingsRestartAttempts > 3)
+		return;
+	if (m_dateTimeSettingsRestartScheduled) {
+		m_dateTimeSettingsRetryTimer.start(qMax(m_dateTimeSettingsRetryTimer.remainingTime(), 0));
+		return;
+	}
+	scheduleDateTimeSettingsRestart(
+		QStringLiteral("Date/time settings service exited unexpectedly (code %1, status %2)")
+		.arg(exitCode).arg(static_cast<int>(exitStatus)));
+}
+
 void ServiceManager::setState(ServiceState state, const QString& reason)
 {
 	m_batteryProxy->setServiceState(state, reason);
@@ -629,6 +769,11 @@ void ServiceManager::setDisplayBrightnessState(ServiceState state, const QString
 void ServiceManager::setControlState(ServiceState state, const QString& reason)
 {
 	emit controlStateChanged(state, reason);
+}
+
+void ServiceManager::setDateTimeSettingsState(ServiceState state, const QString& reason)
+{
+	emit dateTimeSettingsStateChanged(state, reason);
 }
 
 QString ServiceManager::batteryServicePath() const
@@ -653,4 +798,10 @@ QString ServiceManager::controlServicePath() const
 {
 	return QDir(QCoreApplication::applicationDirPath()).filePath(
 		QStringLiteral("control_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
+}
+
+QString ServiceManager::dateTimeSettingsServicePath() const
+{
+	return QDir(QCoreApplication::applicationDirPath()).filePath(
+		QStringLiteral("date_time_settings_service") + QStringLiteral(APP_EXECUTABLE_SUFFIX));
 }

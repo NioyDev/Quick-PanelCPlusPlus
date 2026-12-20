@@ -40,8 +40,9 @@ cmake --build --preset windows-vs2026-debug
 ```
 
 La UI supervisa `battery_service.exe`, `bluetooth_service.exe`,
-`display_brightness_service.exe` y `control_service.exe` en la misma carpeta de
-salida y se conecta mediante `QLocalSocket`. Ninguno requiere package identity.
+`display_brightness_service.exe`, `control_service.exe` y
+`date_time_settings_service.exe` en la misma carpeta de salida y se conecta
+mediante `QLocalSocket`. Ninguno requiere package identity.
 En Windows, batería usa Win32, brillo WMI/DDC y Control consulta GSMTC para
 sesiones multimedia y WASAPI para el volumen maestro del dispositivo. En Linux,
 batería usa UPower/power-profiles-daemon mediante QtDBus, brillo usa
@@ -52,7 +53,9 @@ esta fase.
 
 Los módulos migrados se ejecutan mediante servicios locales; no existe el
 modo monolítico `USE_MICROSERVICES=OFF`. El calendario visual continúa usando
-`QCalendarWidget` en la UI. El panel multimedia permanece visible tanto al
+`QCalendarWidget` en la UI; la apertura de los ajustes del sistema se ejecuta
+en `date_time_settings_service` y el popup solo se cierra tras confirmar que
+el lanzador del SO se inició. El panel multimedia permanece visible tanto al
 reproducir como al pausar; se oculta al detenerse o cerrarse la sesión, y se
 puede cerrar manualmente con el botón `×`. La configuración de Windows se compila con:
 

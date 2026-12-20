@@ -3,7 +3,6 @@
 
 #include "UI/MainWindow.h"
 #include "Factorys/SystemKeyFactory.h"
-#include "Factorys/SystemDateTimeSettingsLauncherFactory.h"
 #include "app_ui/ServiceManager.h"
 
 int main(int argc, char** argv)
@@ -16,8 +15,8 @@ int main(int argc, char** argv)
     auto systemBattery = serviceManager.battery();
     auto systemBluetooth = serviceManager.bluetooth();
     auto systemDisplayBrightness = serviceManager.displayBrightness();
+    auto systemDateTimeSettings = serviceManager.dateTimeSettings();
     auto systemKey = SystemKeyFactory::create();
-    auto systemDateTimeSettings = SystemDateTimeSettingsLauncherFactory::create();
 
     MainWindow window(systemControl, systemKey, systemBattery, systemBluetooth,
         systemDisplayBrightness, systemDateTimeSettings);

@@ -52,6 +52,10 @@ ClockCalendarPopupWindow::ClockCalendarPopupWindow(
 
     connect(ui->btnDateTimeSettings, &QPushButton::clicked,
         this, &ClockCalendarPopupWindow::onDateTimeSettingsClicked);
+    if (m_settingsLauncher) {
+        connect(m_settingsLauncher.get(), &ISystemDateTimeSettingsLauncher::operationFinished,
+            this, &ClockCalendarPopupWindow::onDateTimeSettingsLaunchFinished);
+    }
 
     m_clockTimer = new QTimer(this);
     connect(m_clockTimer, &QTimer::timeout, this, &ClockCalendarPopupWindow::updateClock);
@@ -124,14 +128,30 @@ void ClockCalendarPopupWindow::updateClock() {
 }
 
 void ClockCalendarPopupWindow::onDateTimeSettingsClicked() {
-    if (m_settingsLauncher && m_settingsLauncher->openDateTimeSettings()) {
+    if (m_settingsLaunchPending)
+        return;
+    if (!m_settingsLauncher || !m_settingsLauncher->openDateTimeSettings()) {
+        onDateTimeSettingsLaunchFinished(false, tr("El servicio de ajustes no está disponible"));
+        return;
+    }
+    m_settingsLaunchPending = true;
+    ui->btnDateTimeSettings->setEnabled(false);
+    ui->btnDateTimeSettings->setText(tr("Abriendo ajustes..."));
+}
+
+void ClockCalendarPopupWindow::onDateTimeSettingsLaunchFinished(bool success, const QString& error) {
+    m_settingsLaunchPending = false;
+    ui->btnDateTimeSettings->setEnabled(true);
+    if (success) {
         close();
         return;
     }
-    ui->btnDateTimeSettings->setText(tr("No se encontró un panel de ajustes"));
-    QTimer::singleShot(2500, this, [this] {
+
+    ui->btnDateTimeSettings->setText(error.isEmpty()
+        ? tr("No se pudo abrir ajustes") : error);
+    QTimer::singleShot(3500, this, [this] {
         ui->btnDateTimeSettings->setText(tr("Ajustes de fecha y hora"));
-        });
+    });
 }
 
 void ClockCalendarPopupWindow::keyPressEvent(QKeyEvent* event) {

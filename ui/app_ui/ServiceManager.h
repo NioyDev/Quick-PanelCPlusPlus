@@ -3,6 +3,7 @@
 #include "BatteryServiceProxy.h"
 #include "BluetoothServiceProxy.h"
 #include "ControlServiceProxy.h"
+#include "DateTimeSettingsServiceProxy.h"
 #include "DisplayBrightnessServiceProxy.h"
 
 #include <QProcess>
@@ -19,6 +20,7 @@ public:
 	std::shared_ptr<BluetoothServiceProxy> bluetooth() const;
 	std::shared_ptr<DisplayBrightnessServiceProxy> displayBrightness() const;
 	std::shared_ptr<ControlServiceProxy> control() const;
+	std::shared_ptr<DateTimeSettingsServiceProxy> dateTimeSettings() const;
 	void start();
 	void shutdown();
 
@@ -27,6 +29,7 @@ signals:
 	void bluetoothStateChanged(ServiceState state, const QString& reason);
 	void displayBrightnessStateChanged(ServiceState state, const QString& reason);
 	void controlStateChanged(ServiceState state, const QString& reason);
+	void dateTimeSettingsStateChanged(ServiceState state, const QString& reason);
 
 private slots:
 	void startBatteryService();
@@ -45,25 +48,33 @@ private slots:
 	void connectControlClient();
 	void scheduleControlRestart(const QString& reason);
 	void handleControlProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
+	void startDateTimeSettingsService();
+	void connectDateTimeSettingsClient();
+	void scheduleDateTimeSettingsRestart(const QString& reason);
+	void handleDateTimeSettingsProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
 	void setState(ServiceState state, const QString& reason = {});
 	void setBluetoothState(ServiceState state, const QString& reason = {});
 	void setDisplayBrightnessState(ServiceState state, const QString& reason = {});
 	void setControlState(ServiceState state, const QString& reason = {});
+	void setDateTimeSettingsState(ServiceState state, const QString& reason = {});
 	QString batteryServicePath() const;
 	QString bluetoothServicePath() const;
 	QString displayBrightnessServicePath() const;
 	QString controlServicePath() const;
+	QString dateTimeSettingsServicePath() const;
 
 	std::shared_ptr<BatteryServiceProxy> m_batteryProxy;
 	std::shared_ptr<BluetoothServiceProxy> m_bluetoothProxy;
 	std::shared_ptr<DisplayBrightnessServiceProxy> m_displayBrightnessProxy;
 	std::shared_ptr<ControlServiceProxy> m_controlProxy;
+	std::shared_ptr<DateTimeSettingsServiceProxy> m_dateTimeSettingsProxy;
 	QProcess m_batteryProcess;
 	QProcess m_bluetoothProcess;
 	QProcess m_displayBrightnessProcess;
 	QProcess m_controlProcess;
+	QProcess m_dateTimeSettingsProcess;
 	QTimer m_retryTimer;
 	QTimer m_connectTimeout;
 	QTimer m_stabilityTimer;
@@ -76,10 +87,14 @@ private:
 	QTimer m_controlRetryTimer;
 	QTimer m_controlConnectTimeout;
 	QTimer m_controlStabilityTimer;
+	QTimer m_dateTimeSettingsRetryTimer;
+	QTimer m_dateTimeSettingsConnectTimeout;
+	QTimer m_dateTimeSettingsStabilityTimer;
 	QString m_pipeName;
 	QString m_bluetoothPipeName;
 	QString m_displayBrightnessPipeName;
 	QString m_controlPipeName;
+	QString m_dateTimeSettingsPipeName;
 	int m_restartAttempts = 0;
 	int m_connectAttempts = 0;
 	int m_bluetoothRestartAttempts = 0;
@@ -88,10 +103,13 @@ private:
 	int m_displayBrightnessConnectAttempts = 0;
 	int m_controlRestartAttempts = 0;
 	int m_controlConnectAttempts = 0;
+	int m_dateTimeSettingsRestartAttempts = 0;
+	int m_dateTimeSettingsConnectAttempts = 0;
 	bool m_started = false;
 	bool m_restartScheduled = false;
 	bool m_bluetoothRestartScheduled = false;
 	bool m_displayBrightnessRestartScheduled = false;
 	bool m_controlRestartScheduled = false;
+	bool m_dateTimeSettingsRestartScheduled = false;
 	bool m_stopping = false;
 };
