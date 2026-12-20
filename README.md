@@ -39,15 +39,17 @@ cmake --preset windows-vs2026-debug
 cmake --build --preset windows-vs2026-debug
 ```
 
-La UI supervisa `battery_service.exe`, `bluetooth_service.exe`,
-`display_brightness_service.exe`, `control_service.exe` y
+La UI supervisa `system_key_service.exe`, `battery_service.exe`,
+`bluetooth_service.exe`, `display_brightness_service.exe`, `control_service.exe` y
 `date_time_settings_service.exe` en la misma carpeta de salida y se conecta
 mediante `QLocalSocket`. Ninguno requiere package identity.
 En Windows, batería usa Win32, brillo WMI/DDC y Control consulta GSMTC para
 sesiones multimedia y WASAPI para el volumen maestro del dispositivo. En Linux,
 batería usa UPower/power-profiles-daemon mediante QtDBus, brillo usa
 `/sys/class/backlight` y Control usa MPRIS (`playerctl`) más el volumen del sink
-default (`pactl`). Bluetooth usa las integraciones documentadas en su backend
+default (`pactl`). System Key usa `RegisterHotKey` y `SystemParametersInfo` en
+Windows; en Linux usa X11 para el atajo global y herramientas Xfce/XKB para los
+ajustes de teclado. Bluetooth usa las integraciones documentadas en su backend
 por plataforma. Linux está configurado como destino futuro y no se valida en
 esta fase.
 

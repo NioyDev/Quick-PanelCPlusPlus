@@ -19,6 +19,7 @@ else()
 endif()
 
 add_subdirectory(common/ipc_common)
+add_subdirectory(services/system_key_service)
 add_subdirectory(services/battery_service)
 add_subdirectory(services/bluetooth_service)
 add_subdirectory(services/display_brightness_service)
@@ -56,18 +57,11 @@ set(HEADERS
 )
 
 if(WIN32)
-    list(APPEND HEADERS src/UtilsWidgets/SystemKey/WinSystemKey.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemKey/WinSystemKey.cpp)
     add_compile_definitions(
         _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         WIN32_LEAN_AND_MEAN
         NOMINMAX
     )
-elseif(UNIX AND NOT APPLE)
-    list(APPEND HEADERS src/UtilsWidgets/SystemKey/LinuxSystemKey.h)
-    list(APPEND SOURCES src/UtilsWidgets/SystemKey/LinuxSystemKey.cpp)
-else()
-    message(FATAL_ERROR "Unsupported operating system")
 endif()
 
 list(APPEND HEADERS
@@ -81,6 +75,7 @@ list(APPEND SOURCES
     ui/app_ui/DisplayBrightnessServiceProxy.cpp
     ui/app_ui/ControlServiceProxy.cpp
     ui/app_ui/DateTimeSettingsServiceProxy.cpp
+    ui/app_ui/SystemKeyServiceProxy.cpp
     ui/app_ui/ServiceManager.cpp
 )
 list(APPEND HEADERS
@@ -89,6 +84,7 @@ list(APPEND HEADERS
     ui/app_ui/BluetoothServiceProxy.h
     ui/app_ui/ControlServiceProxy.h
     ui/app_ui/DateTimeSettingsServiceProxy.h
+    ui/app_ui/SystemKeyServiceProxy.h
     ui/app_ui/ServiceManager.h
 )
 
@@ -116,7 +112,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     services/bluetooth_service
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets Qt6::Concurrent)
+target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets)
 target_compile_options(${PROJECT_NAME} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive-;/Zc:__cplusplus;/utf-8;/EHsc>
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
@@ -126,12 +122,12 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ipc_common)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     APP_EXECUTABLE_SUFFIX=\"${CMAKE_EXECUTABLE_SUFFIX}\"
 )
-add_dependencies(${PROJECT_NAME} battery_service bluetooth_service display_brightness_service control_service date_time_settings_service)
+add_dependencies(${PROJECT_NAME} system_key_service battery_service bluetooth_service display_brightness_service control_service date_time_settings_service)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
-set_target_properties(battery_service bluetooth_service display_brightness_service control_service
+set_target_properties(system_key_service battery_service bluetooth_service display_brightness_service control_service
     date_time_settings_service PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )

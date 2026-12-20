@@ -1,9 +1,9 @@
 #include "KeySequenceWindow.h"
 #include "ui_keysequencewindow.h"
-#include <QtConcurrent>
 #include <QLabel>
 #include <QPushButton>
 #include <QHBoxLayout>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 KeySequenceWindow::KeySequenceWindow(std::shared_ptr<ISystemKey> systemKey, QWidget* parent)
@@ -26,7 +26,7 @@ KeySequenceWindow::KeySequenceWindow(std::shared_ptr<ISystemKey> systemKey, QWid
 
     setupConnections();
     applyStyleSheet();
-    loadDataAsync();
+    requestSnapshot();
 }
 
 KeySequenceWindow::~KeySequenceWindow() {
@@ -46,34 +46,58 @@ void KeySequenceWindow::toggleVisibility() {
 
 void KeySequenceWindow::setupConnections() {
     connect(m_systemKey.get(), &ISystemKey::toggleRequested, this, &KeySequenceWindow::toggleVisibility);
+    connect(m_systemKey.get(), &ISystemKey::snapshotChanged,
+        this, &KeySequenceWindow::applySnapshot);
+    connect(m_systemKey.get(), &ISystemKey::operationSucceeded, this,
+        [this](const QString& method, const QString& subject) {
+            if (method == QLatin1String("system_key.shortcut.add")) {
+                if (subject == m_currentRawKey) {
+                    ui->entryKeys->clear();
+                    ui->entryCmd->clear();
+                    ui->entryDesc->clear();
+                    m_currentRawKey.clear();
+                    ui->entryKeys->setFocus();
+                }
+                ui->btnAdd->setEnabled(true);
+            }
+        });
+    connect(m_systemKey.get(), &ISystemKey::operationFailed, this,
+        [this](const QString& method, const QString&, const QString& message) {
+            if (method == QLatin1String("system_key.shortcut.add"))
+                ui->btnAdd->setEnabled(true);
+            if (method == QLatin1String("system_key.snapshot"))
+                m_isLoading = false;
+            QMessageBox::warning(this, tr("System Key"), message);
+        });
 
     connect(ui->btnAdd, &QPushButton::clicked, this, &KeySequenceWindow::onAddClicked);
 
-    connect(ui->switchRepeat, &QCheckBox::toggled, [this](bool checked) {
-        if (!m_isLoading) m_systemKey->setKeyRepeatEnabled(checked);
-        });
+    connect(ui->switchRepeat, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!m_isLoading)
+            m_systemKey->setKeyRepeatEnabled(checked);
+    });
 
     connect(m_delayTimer, &QTimer::timeout, this, [this]() {
-        if (!m_isLoading) m_systemKey->setKeyRepeatDelay(ui->scaleDelay->value());
-        });
+        if (!m_isLoading)
+            m_systemKey->setKeyRepeatDelay(ui->scaleDelay->value());
+    });
 
     connect(m_rateTimer, &QTimer::timeout, this, [this]() {
-        if (!m_isLoading) m_systemKey->setKeyRepeatRate(ui->scaleRate->value());
-        });
+        if (!m_isLoading)
+            m_systemKey->setKeyRepeatRate(ui->scaleRate->value());
+    });
 
     connect(ui->scaleDelay, &QSlider::valueChanged, this, [this](int val) {
         ui->lblDelayValue->setText(QString("%1 ms").arg(val));
-        if (!m_isLoading) {
+        if (!m_isLoading)
             m_delayTimer->start();
-        }
-        });
+    });
 
     connect(ui->scaleRate, &QSlider::valueChanged, this, [this](int val) {
         ui->lblRateValue->setText(QString("%1 char/s").arg(val));
-        if (!m_isLoading) {
+        if (!m_isLoading)
             m_rateTimer->start();
-        }
-        });
+    });
 }
 
 bool KeySequenceWindow::eventFilter(QObject* watched, QEvent* event) {
@@ -110,30 +134,31 @@ bool KeySequenceWindow::eventFilter(QObject* watched, QEvent* event) {
     return QMainWindow::eventFilter(watched, event);
 }
 
-void KeySequenceWindow::loadDataAsync() {
+void KeySequenceWindow::requestSnapshot() {
     m_isLoading = true;
-    (void)QtConcurrent::run([this]() {
-        bool repeat = m_systemKey->getKeyRepeatEnabled();
-        int delay = m_systemKey->getKeyRepeatDelay();
-        int rate = m_systemKey->getKeyRepeatRate();
-        auto shortcuts = m_systemKey->loadShortcuts();
+    ui->btnAdd->setEnabled(false);
+    m_systemKey->requestSnapshot();
+}
 
-        QMetaObject::invokeMethod(this, [=]() {
-            ui->switchRepeat->setChecked(repeat);
-
-            ui->scaleDelay->setValue(delay);
-            ui->lblDelayValue->setText(QString("%1 ms").arg(delay));
-
-            ui->scaleRate->setValue(rate);
-            ui->lblRateValue->setText(QString("%1 char/s").arg(rate));
-
-            ui->listWidget->clear();
-            for (const auto& item : shortcuts) {
-                renderShortcutItem(item);
-            }
-            m_isLoading = false;
-            });
-        });
+void KeySequenceWindow::applySnapshot(const SystemKeySnapshot& snapshot) {
+    m_isLoading = true;
+    const QSignalBlocker repeatBlocker(ui->switchRepeat);
+    const QSignalBlocker delayBlocker(ui->scaleDelay);
+    const QSignalBlocker rateBlocker(ui->scaleRate);
+    ui->switchRepeat->setChecked(snapshot.repeatEnabled);
+    ui->switchRepeat->setEnabled(snapshot.repeatToggleSupported);
+    ui->switchRepeat->setToolTip(snapshot.repeatToggleSupported
+        ? QString() : tr("This platform does not expose a key-repeat enable switch."));
+    ui->scaleDelay->setValue(snapshot.repeatDelayMs);
+    ui->lblDelayValue->setText(QString("%1 ms").arg(snapshot.repeatDelayMs));
+    ui->scaleRate->setValue(snapshot.repeatRate);
+    ui->lblRateValue->setText(QString("%1 char/s").arg(snapshot.repeatRate));
+    m_reservedToggleShortcut = snapshot.reservedToggleShortcut;
+    ui->listWidget->clear();
+    for (const ShortcutItem& item : snapshot.shortcuts)
+        renderShortcutItem(item);
+    ui->btnAdd->setEnabled(true);
+    m_isLoading = false;
 }
 
 void KeySequenceWindow::renderShortcutItem(const ShortcutItem& item) {
@@ -160,9 +185,9 @@ void KeySequenceWindow::renderShortcutItem(const ShortcutItem& item) {
 
     QPushButton* btnDel = new QPushButton("✕");
     btnDel->setObjectName("btnDelete");
-    connect(btnDel, &QPushButton::clicked, [this, rawKey = item.rawKey, listItem]() {
-        onDeleteClicked(rawKey, listItem);
-        });
+    connect(btnDel, &QPushButton::clicked, this, [this, rawKey = item.rawKey]() {
+        onDeleteClicked(rawKey);
+    });
 
     layout->addWidget(lblKey);
     layout->addLayout(vbox, 1);
@@ -179,32 +204,22 @@ void KeySequenceWindow::onAddClicked() {
 
     if (rawKey.isEmpty() || cmd.isEmpty()) return;
 
-    // Bloquear si intenta registrar el atajo reservado del sistema
-    if (rawKey.toLower() == "<primary>k") {
-        QMessageBox::warning(this,
-            "Atajo Reservado",
-            "La combinación 'Ctrl + K' está reservada exclusivamente para alternar la visibilidad de este panel.");
+    if (rawKey.compare(m_reservedToggleShortcut, Qt::CaseInsensitive) == 0) {
+        QMessageBox::warning(this, tr("Reserved shortcut"),
+            tr("This shortcut is reserved for toggling Quick Panel."));
         ui->entryKeys->clear();
         m_currentRawKey.clear();
         ui->entryKeys->setFocus();
         return;
     }
 
-    ShortcutItem item{ ui->entryKeys->text(), rawKey, cmd, desc };
-    if (m_systemKey->addShortcut(item)) {
-        renderShortcutItem(item);
-        ui->entryKeys->clear();
-        ui->entryCmd->clear();
-        ui->entryDesc->clear();
-        m_currentRawKey.clear();
-        ui->entryKeys->setFocus();
-    }
+    const ShortcutItem item{ui->entryKeys->text(), rawKey, cmd, desc};
+    ui->btnAdd->setEnabled(false);
+    m_systemKey->addShortcut(item);
 }
 
-void KeySequenceWindow::onDeleteClicked(const QString& rawKey, QListWidgetItem* item) {
-    if (m_systemKey->removeShortcut(rawKey)) {
-        delete ui->listWidget->takeItem(ui->listWidget->row(item));
-    }
+void KeySequenceWindow::onDeleteClicked(const QString& rawKey) {
+    m_systemKey->removeShortcut(rawKey);
 }
 
 void KeySequenceWindow::applyStyleSheet() {

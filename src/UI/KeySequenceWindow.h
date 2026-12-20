@@ -30,14 +30,16 @@ protected:
 private:
     void setupConnections();
     void applyStyleSheet();
-    void loadDataAsync();
+    void requestSnapshot();
+    void applySnapshot(const SystemKeySnapshot& snapshot);
     void renderShortcutItem(const ShortcutItem& item);
     void onAddClicked();
-    void onDeleteClicked(const QString& rawKey, QListWidgetItem* item);
+    void onDeleteClicked(const QString& rawKey);
 
     Ui::KeySequenceWindow* ui;
     std::shared_ptr<ISystemKey> m_systemKey;
     QString m_currentRawKey;
+    QString m_reservedToggleShortcut;
     bool m_isLoading{ true };
 
     QTimer* m_delayTimer{ nullptr };
